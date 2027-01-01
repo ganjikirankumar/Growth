@@ -63,12 +63,28 @@ def sandbox_signup():
 def authenticator(key):
     return TOTP(base64.b32decode(key),6,SHA1(),30)
 
+@auth.route('/owner-setup',methods=['GET','POST'])
+def owner_setup():
+    if app.config['LIVE'] or val("SELECT count(*) FROM users WHERE role='owner'"):abort(404)
+    if request.method=='GET':return render_template('owner_setup.html')
+    email=field('email').lower()
+    digest=hashlib.sha256(field('invitation',100).encode()).hexdigest()
+    grant=one("SELECT * FROM challenges WHERE id='first-owner' AND purpose='owner-invite' AND expires>?",int(time.time()))
+    require(grant and hmac.compare_digest(grant['digest'],digest) and grant['email']==email,'Invitation expired or invalid.')
+    require(not one('SELECT id FROM users WHERE email=?',email),'An existing account requires manual review.')
+    require(len(request.form.get('password',''))>=14,'Use at least 14 characters.')
+    return challenge(email,'enroll',dict(name=field('name',80),pw=password(),sponsor=None,grant=digest,
+        key=base64.b32encode(secrets.token_bytes(20)).decode()))
+
 def sandbox_verify(c):
     require(not app.config['LIVE'],'Test accounts are unavailable.')
     data=unseal(c['payload'])
     enroll=c['purpose']=='enroll'
     if enroll:
-        require(sandbox_signup() and g.cfg.get('registration')!='off','Registration is closed.')
+        if data.get('grant'):
+            require(one("SELECT id FROM challenges WHERE id='first-owner' AND purpose='owner-invite' AND email=? AND digest=? AND expires>?"+lock(),c['email'],data['grant'],int(time.time())),'Invitation expired or already used.')
+            require(not val("SELECT count(*) FROM users WHERE role='owner' OR email=?",c['email']),'Owner setup already completed.')
+        else:require(sandbox_signup() and g.cfg.get('registration')!='off','Registration is closed.')
         key=data['key']
         if request.method=='GET':
             from reportlab.graphics.barcode import createBarcodeDrawing
@@ -88,11 +104,16 @@ def sandbox_verify(c):
         return go('/verify','Invalid or used code. Enter a fresh code from your authenticator.')
     run('DELETE FROM challenges WHERE id=?',c['id'])
     if enroll:
-        mid=account(data['name'],c['email'],'test-'+c['id'],data['pw'],data['sponsor'])
+        role='member'
+        if data.get('grant'):
+            require(run("DELETE FROM challenges WHERE id='first-owner' AND digest=?",data['grant']).rowcount,'Invitation already used.')
+            role='owner'
+            audit('Sandbox owner invitation redeemed')
+        mid=account(data['name'],c['email'],'test-'+c['id'],data['pw'],data['sponsor'],role)
         insert('sandbox_authenticators',uid=mid,secret=seal(key),last_step=match)
         run('UPDATE users SET notify=0 WHERE id=?',mid)
         response=signed(one('SELECT * FROM users WHERE id=?',mid),False)
-        flash('Save your member ID '+mid+' for login and keep your authenticator for password recovery.')
+        flash('Owner access active. Keep your authenticator for future sign-ins.' if role=='owner' else 'Save your member ID '+mid+' for login and keep your authenticator for password recovery.')
         return response
     run('UPDATE sandbox_authenticators SET last_step=? WHERE uid=?',match,row['uid'])
     if c['purpose']=='operation':
@@ -133,7 +154,7 @@ def login():
             history('Failed login',u.get('id'))
             return go('/login','Invalid sign-in details or inactive account.')
         remember=bool(request.form.get('remember'))
-        if u['role']!='member' and u['email'].endswith('@sandbox.invalid'):
+        if u['role']!='member' and not app.config['LIVE'] and one('SELECT uid FROM sandbox_authenticators WHERE uid=?',u['id']):
             return challenge(u['id'],'staffcode',dict(id=u['id'],version=u['version']))
         if u['role']!='member':return challenge(u['email'],'admin',[u['id'],u['version']])
         return signed(u,remember)

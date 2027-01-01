@@ -1,0 +1,5 @@
+{% extends 'base.html' %}{% block body %}
+<form method="post" class="panel narrow stack">{{token()}}<small>Growth · Sandbox</small><h2>Set up owner access</h2>
+<p>Enter your invitation code here only. Next, connect an authenticator app to secure your admin sign-in.</p>
+{{input('email','Invited email','email')}}{{input('invitation','Single-use invitation code','password')}}{{input('name','Display name')}}{{input('password','New password · 14+ characters','password')}}{{input('confirm','Confirm password','password')}}
+<button>Connect authenticator</button></form>{% endblock %}

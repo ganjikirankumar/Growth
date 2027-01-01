@@ -168,6 +168,31 @@ class GrowthTests(unittest.TestCase):
         self.assertIn(b'Expired',self.get('/my-plans').data)
         with self.app.app_context():self.assertEqual(val("SELECT count(*) FROM activations WHERE status='Expired'"),1)
 
+    def test_invited_owner(self):
+        import hashlib,re,time,secrets
+        from routes.auth import authenticator
+        from models import insert
+        invite=secrets.token_urlsafe(32)
+        with self.app.app_context():
+            run("UPDATE users SET role='member' WHERE id=?",self.owner)
+            insert('challenges',id='first-owner',email='new@example.org',purpose='owner-invite',
+                digest=hashlib.sha256(invite.encode()).hexdigest(),expires=int(time.time())+3600)
+            db().commit()
+        data=dict(name='New owner',email='new@example.org',password=self.pw,confirm=self.pw)
+        self.get('/owner-setup')
+        self.send('/owner-setup',400,invitation='incorrect',**data)
+        self.send('/owner-setup',invitation=invite,**data)
+        key=re.search(rb'>([A-Z2-7]{32})</code>',self.get('/verify').data)[1].decode()
+        self.assertEqual(self.send('/verify',otp=authenticator(key).generate(int(time.time())).decode()).location,'/admin')
+        self.get('/admin')
+        self.send('/logout')
+        self.get('/owner-setup',404)
+        with self.app.app_context():
+            self.assertEqual(val("SELECT email FROM users WHERE role='owner'"),data['email'])
+            self.assertFalse(val("SELECT count(*) FROM challenges WHERE id='first-owner'"))
+        self.assertEqual(self.send('/login',identity=data['email'],password=self.pw).location,'/verify')
+        self.assertIn(b'Authenticator code',self.get('/verify').data)
+
     def test_live_plan_guard(self):
         from models import save_setting
         with self.app.app_context():

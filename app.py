@@ -41,7 +41,7 @@ def create_app(overrides=None):
         if request.endpoint in ('payments.create_order','payments.verify_payment') and not g.user:
             return {'error':'Please sign in again.'},401
         if g.user:g.count=val("SELECT sum(quantity) FROM cart_items WHERE uid=?",uid())
-        if request.method=='POST' and request.endpoint in ['auth.login','auth.register','auth.forgot','auth.verify']:
+        if request.method=='POST' and request.endpoint in ['auth.login','auth.owner_setup','auth.register','auth.forgot','auth.verify']:
             if val("SELECT count(*) FROM login_history WHERE source=? AND created>? AND event='Attempt'",request.remote_addr,now(600))>=30:abort(429)
             from routes.auth import history
             history('Attempt')
