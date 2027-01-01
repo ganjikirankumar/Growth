@@ -150,6 +150,14 @@ def sync(tid,pid):
         oid=tx['order_id']
         require(run("UPDATE orders SET status='Payment confirmed' WHERE id=? AND status='Pending'",oid).rowcount,'Review order status.')
         reward(oid)
+        from services.guide import GUIDE,guide_bytes
+        if val('SELECT count(*) FROM order_items WHERE order_id=? AND product=?',oid,GUIDE):
+            if guide_bytes():
+                run("UPDATE orders SET status='Delivered' WHERE id=?",oid)
+                notify(tx['uid'],'Your gardening guide is available on your dashboard.')
+            else:
+                audit('Guide delivery failed '+oid)
+                notify(tx['uid'],'Download delayed. Contact support for delivery or a refund. Order '+oid)
         notify(tx['uid'],'Payment confirmed · '+oid)
     else:post(tx['uid'],tx['amount'],'Deposit',tid)
     audit('Verified capture '+tid)

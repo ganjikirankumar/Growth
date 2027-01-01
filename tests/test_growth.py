@@ -393,6 +393,48 @@ class GrowthTests(unittest.TestCase):
         for _ in range(2):
             response=self.c.post('/api/verify-payment',json=dict(data,razorpay_signature=sig))
             self.assertTrue(response.json['success'])
+    def test_public_guide_preview(self):
+        for path in ('/guide','/products'):
+            page=self.get(path).data
+            self.assertIn(b'Growth Digital Gardening Guide',page)
+            self.assertIn(b'Checkout for this guide is closed',page)
+            self.assertNotIn(b'/cart/GDG01',page)
+        self.get('/static/growth-guide.pdf',404)
+
+    def test_gardening_guide(self):
+        from services.guide import stage_guide
+        from services.payments import sync
+        self.amount,self.status=19900,'captured'
+        url='/downloads/gardening-guide'
+        with patch('services.guide.guide_bytes',return_value=b'%PDF-fixture'),patch('routes.shop.guide_bytes',return_value=b'%PDF-fixture'),patch('services.payments.api',self.remote):
+            with self.app.app_context():
+                self.assertTrue(stage_guide())
+                self.assertFalse(stage_guide())
+                self.assertEqual(val('SELECT published FROM products WHERE id=?','GDG01'),0)
+                run("UPDATE products SET published=1 WHERE id='GDG01'")
+                db().commit()
+            self.as_user(self.buyer)
+            self.get(url,404)
+            self.send('/cart/GDG01',400,quantity=2)
+            self.send('/cart/GDG01',quantity=1)
+            self.assertNotIn(b'Delivery address',self.get('/cart').data)
+            self.send('/cart',400,checkout='1',method='Wallet',quote='19900')
+            self.send('/cart',checkout='1',method='Razorpay',quote='19900')
+            self.get(url,404)
+            with self.app.app_context():
+                tid=val('SELECT id FROM payment_transactions')
+                self.assertEqual(val('SELECT delivery FROM orders'),0)
+            self.capture(tid)
+            self.assertIn(url.encode(),self.get('/dashboard').data)
+            self.assertEqual(self.get(url).data,b'%PDF-fixture')
+            self.as_user(self.staff)
+            self.get(url,404)
+            self.as_user(self.buyer)
+            self.status='refunded'
+            with self.app.test_request_context():
+                sync(tid,'pay_test')
+                db().commit()
+            self.get(url,404)
     def test_payment_and_refund(self):
         self.amount,self.status=22700,'captured'
         with patch('services.payments.api',self.remote):

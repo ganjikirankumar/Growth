@@ -102,6 +102,13 @@ def create_app(overrides=None):
         m=one('SELECT * FROM media WHERE id=?',mid)
         if not m or (m['private'] and (not g.user or (m['uid']!=uid() and g.user['role'] not in ('owner','support')))):abort(404)
         return Response(base64.b64decode(unseal(m['content'])),mimetype='image/webp')
+    @site.cli.command('stage-guide')
+    def stage():
+        from services.guide import stage_guide
+        if stage_guide():
+            db().commit()
+            click.echo('Unpublished guide staged.')
+        else:click.echo('Guide already exists.')
     @site.cli.command('init')
     @click.option('--samples',is_flag=True)
     def setup(samples):

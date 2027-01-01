@@ -88,6 +88,8 @@ def page(section):
     if section in ('dashboard','wallet','history'):
         data['ledger']=rows('SELECT * FROM wallet_ledger WHERE uid=? ORDER BY created DESC'+(' LIMIT 5' if section=='dashboard' else ''),uid())
     if section=='dashboard':
+        from services.guide import entitled
+        data['has_guide']=entitled(uid())
         if session.get('new_key'):
             mid,key,expiry=unseal(session.pop('new_key'))
             if mid==uid() and expiry>time.time():data['private_key']=key
