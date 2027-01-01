@@ -8,3 +8,4 @@ psycopg[binary]>=3.2,<4
 alembic>=1.16,<2
 gunicorn>=23,<28; sys_platform != "win32"
 pytest>=8.3,<10
+razorpay>=1.4.2,<3
