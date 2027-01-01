@@ -53,6 +53,7 @@ def init_schema():
                 run(f"CREATE TRIGGER IF NOT EXISTS {table}_{event} BEFORE {event} ON {table} BEGIN SELECT RAISE(ABORT,'Append only'); END")
     db().commit()
 def seed():
+    require(not app.config['LIVE'] and settings().get('environment')!='live','Samples are disabled on a live database.')
     for i,(name,cat,spec,price,mrp,description) in enumerate([
         ('Desi Tomato Seeds','Seeds','50 seeds',89,119,'Start in moist soil and transplant to a sunny spot once the first true leaves appear.'),
         ('Rama Tulsi Plant','Plants','12 cm clay pot',199,249,'A fragrant holy basil plant for sunny balconies. Water when the topsoil feels dry.'),
@@ -119,7 +120,8 @@ def settings():
 def save_setting(name,value):
     run('INSERT INTO website_settings(name,value) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value',name,value)
 def gateway():
-    return bool(app.config['RZ_ID'].startswith('rzp_test_') and app.config['RZ_SECRET'] and app.config['RZ_HOOK'] and g.cfg.get('gateway','on')=='on')
+    prefix='rzp_live_' if app.config['LIVE'] else 'rzp_test_'
+    return bool(app.config['RZ_ID'].startswith(prefix) and app.config['RZ_SECRET'] and app.config['RZ_HOOK'] and g.cfg.get('gateway','on')=='on')
 def go(path,msg):
     flash(msg)
     return redirect(path)

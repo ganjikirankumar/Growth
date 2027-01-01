@@ -225,6 +225,45 @@ class GrowthTests(unittest.TestCase):
         with fresh.app_context():
             self.assertEqual(val('SELECT count(*) FROM orders'),1)
             self.assertEqual(val('SELECT count(*) FROM wallet_ledger'),0)
+    def test_live_separation(self):
+        with self.assertRaises(RuntimeError):
+            create_app(dict(LIVE=True,PRODUCTION=False))
+        self.app.config['LIVE']=True
+        self.get('/',503)
+        self.app.config['LIVE']=False
+        self.app.config['RZ_ID']='rzp_live_fixture'
+        self.as_user(self.buyer)
+        self.send('/deposit',400,amount=100)
+    def test_external_payout(self):
+        from models import insert,now,seal
+        self.app.config.update(X_ID='rzp_test_fixture',X_SECRET='private-test',X_HOOK='webhook-test')
+        with self.app.app_context():
+            post(self.buyer,15000,'Reward','comm-fixture')
+            post(self.buyer,-11000,'Hold','W1')
+            insert('verification_requests',id='V1',uid=self.buyer,kind='UPI',label='UPI',status='Verified',payload=seal({'upi':'test@bank'}),created=now())
+            insert('withdrawals',id='W1',uid=self.buyer,destination='V1',amount=11000,fee=100,status='Approved',created=now())
+            db().commit()
+        self.as_user(self.owner)
+        transfer=dict(id='pout_fixture',reference_id='W1',currency='INR',amount=10900,fund_account_id='fa_fixture',status='processed')
+        dest=dict(id='fa_fixture',vpa={'address':'wrong@bank'})
+        def fetch(path):return transfer if path.startswith('payouts/') else dest
+        fields=dict(action='reconcile',id='W1',payout_id='pout_fixture')
+        with patch('services.payouts.fetch',fetch):
+            self.send('/admin/withdrawals',400,**fields)
+            dest['vpa']['address']='test@bank'
+            self.send('/admin/withdrawals',**fields)
+            with self.app.app_context():
+                self.assertEqual(val('SELECT status FROM withdrawals'),'Completed')
+                self.assertEqual(summary(self.buyer)['balance'],4000)
+            transfer['status']='reversed'
+            data=json.dumps({'event':'payout.reversed','payload':{'payout':{'entity':transfer}}}).encode()
+            self.assertEqual(self.c.post('/webhook/razorpayx',data=data).status_code,403)
+            for _ in range(2):
+                r=self.c.post('/webhook/razorpayx',data=data,content_type='application/json',headers={'X-Razorpay-Signature':hmac.digest(b'webhook-test',data,'sha256').hex()})
+                self.assertEqual(r.status_code,204)
+            with self.app.app_context():
+                self.assertEqual(val('SELECT status FROM withdrawals'),'Reversed')
+                self.assertEqual(summary(self.buyer)['balance'],15000)
     def test_csrf(self):
         self.app.config['WTF_CSRF_ENABLED']=True
         self.send('/login',400,identity='bad',password='bad')

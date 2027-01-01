@@ -67,10 +67,16 @@ def act(tab):
         reason=field('reference')
         run('UPDATE verification_requests SET status=?,review=? WHERE id=?',action,reason,rid)
         notify(v['uid'],v['label']+' · '+action)
+    elif tab=='withdrawals' and action=='reconcile':
+        from services import payouts
+        w=one('SELECT * FROM withdrawals WHERE id=?'+lock(),rid)
+        require(w and w['uid']!=uid(),'Independent review required.')
+        payouts.reconcile(rid,w['reference'] or field('payout_id'))
     elif tab=='withdrawals':
         w=one('SELECT * FROM withdrawals WHERE id=?'+lock(),rid)
         require(w and uid()!=w['uid'] and action in {'Pending':['Under review','Rejected'],'Under review':['Approved','Rejected'],'Approved':['Rejected']}.get(w['status'],[]),'Invalid review.')
         if action=='Approved':require(w['reviewer']!=uid() and summary(w['uid'])['balance']>=0,'Independent approval required.')
+        if w['status']=='Approved':require(not app.config['LIVE'],'Reconcile approved transfers with the provider.')
         if action=='Rejected':post(w['uid'],w['amount'],'Release','release-'+rid)
         run('UPDATE withdrawals SET status=?,reviewer=? WHERE id=?',action,uid(),rid)
         notify(w['uid'],rid+' · '+action)
@@ -81,6 +87,7 @@ def act(tab):
         require(run("UPDATE commissions SET status='Approved' WHERE id=? AND status='Pending'",rid).rowcount,'Already reviewed.')
         post(c['uid'],c['amount'],'Reward',rid)
     elif tab=='adjustments':
+        require(not app.config['LIVE'],'Manual wallet adjustments disabled in live mode.')
         if action=='request':
             n=number('amount',-10000000,10000000,100)
             require(n and uid()!=rid and one('SELECT id FROM users WHERE id=?',rid),'Select a different member and a nonzero amount.')
@@ -113,6 +120,8 @@ def act(tab):
             if r['status']=='processed':sync(rid,t['payment'])
         else:abort(400)
     elif tab=='settings':
+        if app.config['LIVE'] and (request.form.get('registration')=='on' or request.form.get('gateway')=='on'):
+            require(all(request.form.get(k,'').strip() and request.form[k].strip()!=v for k,v in policies.items()) and field('email') and field('phone'),'Replace all draft policies and provide support contacts first.')
         for k in [*policies,'brand','email','phone','whatsapp','registration','maintenance','gateway','colour']:
             v=field(k,3000,True)
             if k in ('phone','whatsapp') and v:require(v.isdigit(),'Use digits only.')
@@ -144,6 +153,7 @@ def stats():
 def panel(tab):
     role=g.user['role']
     tabs=['overview']+(owner+sum(access.values(),[]) if role=='owner' else access[role])
+    if app.config['LIVE'] and 'adjustments' in tabs:tabs.remove('adjustments')
     if tab not in tabs:abort(403)
     if request.method=='POST':
         act(tab)

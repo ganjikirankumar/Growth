@@ -44,6 +44,7 @@ def page(section):
             session.clear()
             return go('/login','Password changed. Sign in again.')
         elif section=='deposit':
+            require(not app.config['LIVE'],'Live wallet top-ups are unavailable.')
             return start(number('amount',10000,5000000,100))
         elif section=='verify-account':
             kind=field('kind')
@@ -64,6 +65,8 @@ def page(section):
                 label='UPI '+upi[:2]+'••••'
             return challenge(g.user['email'],'verification',[uid(),g.user['version'],[kind,label,data]])
         elif section=='withdraw':
+            from services.payouts import enabled
+            require(not app.config['LIVE'] or enabled(),'Payout service is not configured.')
             n=number('amount',int(g.cfg.get('minimum',100))*100,int(g.cfg.get('maximum',25000))*100,100)
             require(n<=summary(uid())['eligible'] and n>int(g.cfg.get('fee',0))*100,'Not enough eligible earnings.')
             return challenge(g.user['email'],'withdrawal',[uid(),g.user['version'],[n,field('destination'),int(g.cfg.get('fee',0))*100]])
@@ -139,7 +142,7 @@ def pdf(title,lines):
         c.setFont('Helvetica-Bold',18)
         c.drawString(36,793,'Growth   /   '+title)
         c.setFont('Helvetica',10)
-        c.drawString(36,767,'SANDBOX   |   INR   |   '+now()[:19]+' IST   |   No cash value')
+        c.drawString(36,767,('INR   |   '+now()[:19]+' IST') if app.config['LIVE'] else 'SANDBOX   |   INR   |   '+now()[:19]+' IST   |   No cash value')
         return 732
     y=header()
     for line in lines:

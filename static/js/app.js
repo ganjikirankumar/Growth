@@ -17,5 +17,5 @@ window.addEventListener("pageshow",e=>{if(e.persisted)location.reload()});
 if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js");
 window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();let b=$("[data-install]");b.hidden=false;b.onclick=async()=>{await e.prompt();b.hidden=true}});
 if($("[data-dashboard]"))setInterval(()=>{if(!document.hidden)location.reload()},60000);
-if($("#gateway"))$("#gateway").onclick=()=>{let b=$("#gateway");new Razorpay({key:b.dataset.key,order_id:b.dataset.order,name:"Growth · Test",handler(r){let f=$("#proof");f.elements.payment.value=r.razorpay_payment_id;f.elements.signature.value=r.razorpay_signature;f.submit()}}).open()};
+if($("#gateway"))$("#gateway").onclick=()=>{let b=$("#gateway");new Razorpay({key:b.dataset.key,order_id:b.dataset.order,name:"Growth",handler(r){let f=$("#proof");f.elements.payment.value=r.razorpay_payment_id;f.elements.signature.value=r.razorpay_signature;f.submit()}}).open()};
 if(window.Chart)all("[data-chart]").forEach(c=>{let rows=JSON.parse(c.dataset.chart);new Chart(c,{type:"bar",data:{labels:rows.map(r=>r.day),datasets:[{label:c.dataset.title,backgroundColor:"#21865d",data:rows.map(r=>r.members??r.revenue/100)}]}})});

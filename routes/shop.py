@@ -54,6 +54,8 @@ def cart():
         require(str(total)==field('quote'),'Prices changed. Review your cart.')
         method=field('method')
         require(method in ('Razorpay','Wallet','Reserve'),'Unknown payment method.')
+        if app.config['LIVE']:
+            require(method=='Razorpay' and gateway(),'Only approved product checkout is available.')
         oid=new('O')
         status='Pending'
         if method=='Wallet':

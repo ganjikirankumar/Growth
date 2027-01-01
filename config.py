@@ -37,5 +37,9 @@ class Config:
     RZ_ID=os.getenv('RAZORPAY_KEY_ID','')
     RZ_SECRET=os.getenv('RAZORPAY_KEY_SECRET','')
     RZ_HOOK=os.getenv('RAZORPAY_WEBHOOK_SECRET','')
+    LIVE=os.getenv('GROWTH_PAYMENTS')=='live'
+    X_ID=os.getenv('RAZORPAYX_KEY_ID','')
+    X_SECRET=os.getenv('RAZORPAYX_KEY_SECRET','')
+    X_HOOK=os.getenv('RAZORPAYX_WEBHOOK_SECRET','')
     PUBLIC_URL=ORIGIN
     PORT=int(os.getenv('PORT','4880'))

@@ -5,13 +5,16 @@ from models import *
 
 payments=Blueprint('payments',__name__)
 def api(path,data=None):
-    require(gateway(),'Razorpay test credentials are required.')
+    require(gateway(),'Payment gateway is not configured.')
     auth=base64.b64encode((app.config['RZ_ID']+':'+app.config['RZ_SECRET']).encode()).decode()
     req=Request('https://api.razorpay.com/v1/'+path,data=json.dumps(data).encode() if data else None,headers={'Authorization':'Basic '+auth,'Content-Type':'application/json'})
+    if path.endswith('/refund') and data:
+        req.add_header('X-Refund-Idempotency',data['receipt'])
     try:
         with urlopen(req,timeout=10) as r:return json.load(r)
     except Exception:raise Problem('Gateway unavailable. Check payment history before trying again.')
 def start(amount,order=None):
+    require(order or not app.config['LIVE'],'Wallet deposits are disabled in live mode.')
     tid=new('T')
     remote=api('orders',dict(amount=amount,currency='INR',receipt=tid))
     require(remote['amount']==amount and remote['currency']=='INR','Gateway order mismatch.')
@@ -77,7 +80,7 @@ def sync(tid,pid):
         reward(oid)
         notify(tx['uid'],'Payment confirmed · '+oid)
     else:post(tx['uid'],tx['amount'],'Deposit',tid)
-    audit('Verified test capture '+tid)
+    audit('Verified capture '+tid)
 def reconcile(tid):
     t=one('SELECT * FROM payment_transactions WHERE id=?',tid)
     require(t,'Unknown transaction.')
@@ -115,4 +118,18 @@ def hook():
         tid=val('SELECT id FROM payment_transactions WHERE gateway=?',p['order_id'])
         require(tid,'Unknown order.')
         sync(tid,p['id'])
+    return '',204
+
+@payments.post('/webhook/razorpayx')
+@csrf.exempt
+def payout_hook():
+    from services import payouts
+    raw=request.get_data()
+    if not payouts.enabled() or not valid(app.config['X_HOOK'],raw,request.headers.get('X-Razorpay-Signature','')):abort(403)
+    e=request.get_json()
+    if not e['event'].startswith('payout.'):return '',204
+    key='x-'+hashlib.sha256(raw).hexdigest()
+    if not run('INSERT INTO payment_webhooks VALUES(?,?,?) ON CONFLICT DO NOTHING',key,e['event'],now()).rowcount:return '',204
+    p=e['payload']['payout']['entity']
+    payouts.reconcile(p['reference_id'],p['id'])
     return '',204
