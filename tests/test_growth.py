@@ -44,24 +44,17 @@ class GrowthTests(unittest.TestCase):
         from routes.auth import authenticator,time
         import re
         self.app.config.update(PRODUCTION=True,LIVE=False)
-        page=self.get('/register').data
-        self.assertIn(b'Set up authenticator',page)
-        self.assertNotIn(b'name="email"',page)
-        self.send('/register',name='Demo',terms='yes',password=self.pw,confirm=self.pw)
-        page=self.get('/verify').data
-        self.assertIn(b'data:image/svg+xml',page)
-        key=re.search(rb'>([A-Z2-7]{32})</code>',page)[1].decode()
-        self.send('/verify',otp='bad')
+        from models import insert,seal
+        import secrets,base64
+        key=base64.b32encode(secrets.token_bytes(20)).decode()
         with self.app.app_context():
-            self.assertFalse(val('SELECT count(*) FROM sandbox_authenticators'))
-        self.send('/verify',otp=authenticator(key).generate(int(time.time())).decode())
-        self.get('/dashboard')
-        mid=self.get('/api/v1/me').json['id']
-        self.send('/logout')
+            mid=account('Demo','old@sandbox.invalid','test-old',self.hashed)
+            insert('sandbox_authenticators',uid=mid,secret=seal(key),last_step=0)
+            db().commit()
         self.send('/login',identity=mid,password=self.pw)
         self.get('/dashboard')
         self.send('/logout')
-        self.send('/forgot',email=mid)
+        self.send('/forgot/legacy',email=mid)
         self.get('/verify')
         self.send('/verify',otp=authenticator(key).generate(int(time.time())+30).decode(),password=self.pw+'2',confirm=self.pw+'2')
         self.send('/login',identity=mid,password=self.pw+'2')
@@ -232,21 +225,88 @@ class GrowthTests(unittest.TestCase):
         self.send('/cart',400,checkout='1',quote='13800',method='Wallet',address='123 Test Street')
 
     def test_signup_recovery(self):
+        import re
         with self.app.app_context():ref=val('select code from users where id=?',self.sponsor)
-        data=dict(name='New',email='new@example.org',mobile='9123456784',terms='yes',password=self.pw,confirm=self.pw,ref=ref)
-        self.send('/register',**data)
-        self.get('/verify')
-        self.send('/verify',otp='invalid')
-        self.otp()
-        self.send('/register',400,**data)
-        self.send('/login',identity=data['mobile'],password=self.pw)
-        self.get('/dashboard')
-        with self.app.app_context():self.assertEqual(val('select sponsor from users where email=?',data['email']),self.sponsor)
+        self.assertTrue(self.c.post('/register/referral',data={'ref':ref.lower()}).json['valid'])
+        data=dict(username='Grower_1',mobile='9123456784',terms='yes',password='abcd1234',confirm='abcd1234',ref=ref)
+        self.assertEqual(self.send('/register',**data).location,'/dashboard')
+        key=re.search(rb'<code[^>]*>([^<]+)</code>',self.get('/dashboard').data)[1].decode()
+        self.assertNotIn(key.encode(),self.get('/dashboard').data)
+        self.assertIn(b'Unverified',self.get('/profile').data)
+        with self.app.app_context():
+            u=one('select * from users where mobile=?',data['mobile'])
+            self.assertEqual(u['sponsor'],self.sponsor)
+            self.assertNotEqual(u['password'],data['password'])
+            self.assertTrue(u['id'] and u['code'])
+            self.assertEqual(one('select * from wallets where id=?',u['id'])['balance'],0)
         self.send('/logout')
-        self.send('/forgot',email=data['email'])
-        self.otp(password='another-password',confirm='another-password')
-        self.send('/login',identity=data['email'],password='another-password')
+        self.get('/dashboard',302)
+        for identity in ('grower_1','+919123456784','9123456784'):
+            self.assertEqual(self.send('/login',identity=identity,password='abcd1234',remember='on').location,'/dashboard')
+            self.get('/dashboard')
+            self.send('/logout')
+        for changed in [dict(username='NewMember'),dict(username='GROWER_1',mobile='9123456785')]:
+            self.send('/register',400,**{**data,**changed})
+        args=dict(identity='grower_1',password='new-pass',confirm='new-pass')
+        self.send('/forgot/key',400,key='incorrect',**args)
+        self.send('/forgot/key',key=key,**args)
         self.get('/dashboard')
+        self.send('/logout')
+        self.send('/forgot/key',400,key=key,**args)
+        self.send('/login',identity=self.buyer,password=self.pw)
+        self.send('/logout')
+        self.send('/forgot/legacy',email='t@example.org')
+        self.otp(password='another-password',confirm='another-password')
+        self.send('/login',identity='t@example.org',password='another-password')
+        self.get('/dashboard')
+
+    def test_mobile_validation(self):
+        page=self.get('/register').data
+        for text in [b'authenticator',b'name="email"',b'OTP',b'Send SMS']:self.assertNotIn(text,page)
+        valid=dict(username='Kiran_new',mobile='9876543210',terms='on',password='abcdefgh',confirm='abcdefgh')
+        for change in [dict(mobile='1234567890'),dict(mobile='999'),dict(terms=''),dict(password='abc'),dict(confirm='abcdefgh1'),dict(ref='Invalid'),dict(username='<tag>')]:
+            self.send('/register',400,**{**valid,**change})
+        self.send('/register',400,**{**valid,'mobile':'5'})
+        self.send('/register',429,**valid)
+        with self.app.app_context():self.assertEqual(val('SELECT count(*) FROM mobile_accounts'),0)
+
+    def test_assisted_recovery(self):
+        self.send('/register',username='Flower',mobile='9123456790',terms='on',password=self.pw,confirm=self.pw)
+        old=self.c
+        self.c=self.app.test_client()
+        self.send('/forgot',identity='9123456790')
+        self.get('/forgot/request')
+        args=dict(password='new-pass',confirm='new-pass')
+        self.send('/forgot/request',400,**args)
+        with self.app.app_context():rid=val('SELECT id FROM recovery_requests')
+        requester=self.c
+        self.c=self.app.test_client()
+        self.as_user(self.staff)
+        self.get('/admin/recovery',403)
+        self.as_user(self.owner)
+        self.assertIn(rid.encode(),self.get('/admin/recovery').data)
+        self.send('/admin/recovery',400,id=rid,action='Approved')
+        self.send('/admin/recovery',id=rid,action='Approved',verified='on',reference='review-123')
+        self.send('/forgot/request',400,**args)
+        self.c=requester
+        self.send('/forgot/request',**args)
+        self.get('/dashboard')
+        self.send('/forgot/request',400,**args)
+        self.c=old
+        self.get('/dashboard',302)
+
+    def test_new_member_financial_check(self):
+        import re
+        self.send('/register',username='Flower',mobile='9123456790',terms='on',password=self.pw,confirm=self.pw)
+        key=re.search(rb'<code[^>]*>([^<]+)</code>',self.get('/dashboard').data)[1].decode()
+        self.assertEqual(self.send('/verify-account',name='Test',kind='UPI',upi='test@bank').location,'/security-check')
+        self.get('/security-check')
+        self.send('/security-check',key='wrong',password=self.pw)
+        with self.app.app_context():self.assertEqual(val('SELECT count(*) FROM verification_requests'),0)
+        self.send('/security-check',key=key,password=self.pw)
+        with self.app.app_context():self.assertEqual(val('SELECT count(*) FROM verification_requests'),1)
+        self.send('/security-check',400,key=key,password=self.pw)
+
     def test_routes(self):
         for u in ['','login','register','forgot','info/Terms','products','products/GR001','health','sw.js','static/manifest.webmanifest']:self.get('/'+u)
         self.as_user(self.buyer)
@@ -416,9 +476,9 @@ class GrowthTests(unittest.TestCase):
             html=self.get(page).data
             token=re.search(b'name="csrf_token" value="([^"]+)"',html).group(1).decode()
             self.send(url or page,csrf_token=token,**fields)
-        submit('/register',name='New grower',email='grower@example.org',mobile='9123456789',password=self.pw,confirm=self.pw,terms='1')
-        submit('/verify',otp=self.app.extensions['code'])
-        submit('/login',identity='grower@example.org',password=self.pw)
+        submit('/register',username='NewGrower',mobile='9123456789',password=self.pw,confirm=self.pw,terms='1')
+        submit('/dashboard','/logout')
+        submit('/login',identity='NewGrower',password=self.pw)
         submit('/products','/cart/GR001',quantity=1)
         submit('/cart',checkout='1',address='123 Test Garden Street',quote='13800',method='Reserve')
         fresh=create_app(dict(DATABASE=self.app.config['DATABASE'],TESTING=True))

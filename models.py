@@ -42,7 +42,7 @@ def lock():
 def insert(table,**fields):
     run("INSERT INTO "+table+" ("+",".join(fields)+") VALUES ("+",".join('?' for _ in fields)+")",*fields.values())
 def init_schema():
-    sql=(ROOT/'migrations/schema.sql').read_text()+'\n'+(ROOT/'migrations/upgrade.sql').read_text()
+    sql=(ROOT/'migrations/schema.sql').read_text()+'\n'+(ROOT/'migrations/upgrade.sql').read_text()+'\n'+(ROOT/'migrations/mobile.sql').read_text()
     if pg():
         db().execute(sql.replace('VIEW IF NOT EXISTS','OR REPLACE VIEW'))
         db().execute((ROOT/'migrations/postgres.sql').read_text())
@@ -104,7 +104,7 @@ def audit(action):
 def notify(uid,msg):
     if uid and os.getenv("RESEND_API_KEY") and not app.testing and not g.get('outbox'):
         address=val('SELECT email FROM users WHERE id=? AND notify=1',uid)
-        if address and not address.endswith('@sandbox.invalid'):g.outbox=[(address,'You have a new account update. Sign in to Growth to read your notifications.')]
+        if address and not address.endswith('.invalid'):g.outbox=[(address,'You have a new account update. Sign in to Growth to read your notifications.')]
     insert('notifications',id=new(),uid=uid,message=msg,created=now())
 def upload(f,private=False):
     from PIL import Image, ImageOps

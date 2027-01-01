@@ -1,3 +1,4 @@
+import time
 from flask import Blueprint,Response,jsonify,send_file
 from models import *
 from routes.auth import challenge,password,check_password_hash
@@ -44,8 +45,8 @@ def page(section):
             avatar=request.files.get('avatar')
             run('UPDATE users SET name=?,avatar=?,address=?,notify=? WHERE id=?',field('name',80),upload(avatar) if avatar else g.user['avatar'],seal(field('address',500,True)),int('notify' in request.form),uid())
         elif section=='settings':
-            require(check_password_hash(g.user['password'],field('old',128)),'Current password incorrect.')
-            run('UPDATE users SET password=?,version=version+1 WHERE id=?',password(),uid())
+            require(check_password_hash(g.user['password'],request.form.get('old','')[:129]),'Current password incorrect.')
+            run('UPDATE users SET password=?,version=version+1 WHERE id=?',password(8 if g.user['email'].endswith('@mobile.invalid') else 12),uid())
             session.clear()
             return go('/login','Password changed. Sign in again.')
         elif section=='deposit':
@@ -83,9 +84,13 @@ def page(section):
         else:abort(405)
         return go('/'+section,'Changes saved.')
     data=dict(section=section,w=totals(uid()),link=invite(),address=unseal(g.user['address']) if g.user['address'] else '')
+    if section=='profile':data['mobile_account']=one('SELECT * FROM mobile_accounts WHERE uid=? AND mobile=?',uid(),g.user['mobile'])
     if section in ('dashboard','wallet','history'):
         data['ledger']=rows('SELECT * FROM wallet_ledger WHERE uid=? ORDER BY created DESC'+(' LIMIT 5' if section=='dashboard' else ''),uid())
     if section=='dashboard':
+        if session.get('new_key'):
+            mid,key,expiry=unseal(session.pop('new_key'))
+            if mid==uid() and expiry>time.time():data['private_key']=key
         data.update(items=products()[:4],banners=rows('SELECT * FROM banners ORDER BY created DESC LIMIT 5'))
     if section in ('dashboard','notifications'):
         data['notes']=rows('SELECT * FROM notifications WHERE uid=? OR uid IS NULL ORDER BY created DESC'+(' LIMIT 3' if section=='dashboard' else ''),uid())

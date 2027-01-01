@@ -1,7 +1,4 @@
-{% extends 'base.html' %}{% block body %}<form class="panel narrow stack" method="post">{{token()}}<h2>{{dict(login='Welcome back',register='Join Growth',forgot='Reset password',verify='Verify your code')[mode]}}</h2>
-{% if sandbox %}<p>Create a test account with a display name and an authenticator app. Use a new password. No email, phone or real money is needed.</p>{{input('name','Display name')}}{% elif mode=='register' %}{{input('name','Full name')}}{{input('mobile','Mobile number','tel')}}{% endif %}
-{% if mode=='forgot' and not config.LIVE %}<p>For a test account, enter your member ID and use your authenticator app.</p>{{input('email','Email or test member ID')}}{% elif mode in ['register','forgot'] and not sandbox %}{{input('email','Email address','email')}}{% endif %}
-{% if mode=='login' %}{{input('identity','Email, mobile number or member ID')}}{% endif %}
+{% extends 'base.html' %}{% block body %}<form class="panel narrow stack" method="post">{{token()}}<h2>Verify your code</h2>
 {% if mode=='verify' and purpose in ['enroll','recover','staffcode','operation'] %}
 {% if key %}<p>Scan this code in Google Authenticator or Microsoft Authenticator. Keep the entry for password recovery.</p>
 <img width="220" height="220" style="background:white;max-width:100%;margin:auto" alt="Growth authenticator setup" src="data:image/svg+xml;base64,{{qr}}">
@@ -9,6 +6,5 @@
 <p>Enter the current six-digit code from your app within ten minutes.</p>
 <label>Authenticator code<input name="otp" required inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6"></label>
 {% elif mode=='verify' %}<p>{{'Read the code in your local server window.' if local else 'Check your email for a six-digit code. It expires in ten minutes.'}}</p>{{input('otp','One-time code')}}{% endif %}
-{% if mode in ['login','register'] or purpose in ['reset','recover'] %}{{input('password','Password' if mode=='login' else 'Password · 12+ characters','password')}}{% if mode!='login' %}{{input('confirm','Confirm password','password')}}{% endif %}{% endif %}
-{% if mode=='register' %}{{input('ref','Sponsor code (optional)','text',request.args.get('ref',''),false)}}<label><input type="checkbox" name="terms" required> I accept the <a href="/info/Terms">terms</a> and <a href="/info/Privacy">privacy policy</a>.</label>{% elif mode=='login' %}<div class="row split"><label><input type="checkbox" name="remember"> Remember me</label><a href="/forgot">Forgot password?</a></div>{% endif %}
-<button>{{'Set up authenticator' if sandbox else dict(login='Log in',register='Send verification code',forgot='Send recovery code',verify='Confirm')[mode]}} {{icon('ArrowRight')}}</button><a href="{{'/register' if mode=='login' else '/login'}}">{{'Create an account' if mode=='login' else 'Back to login'}}</a></form>{% endblock %}
+{% if purpose in ['reset','recover'] %}{{input('password','New password · 12+ characters','password')}}{{input('confirm','Confirm password','password')}}{% endif %}
+<button>Confirm {{icon('ArrowRight')}}</button><a href="/login">Back to login</a></form>{% endblock %}

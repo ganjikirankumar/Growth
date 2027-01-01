@@ -1,6 +1,12 @@
 {% extends 'base.html' %}
 {% macro action(r) %}
-{% if tab=='tickets' %}<a href="/ticket/{{r.id}}" class="btn">Open</a>
+{% if tab=='recovery' and r.status=='Pending' %}
+<form method="post" class="stack" data-confirm>{{token()}}<input type="hidden" name="id" value="{{r.id}}">
+<small>Match this request ID with independent, pre-existing evidence. A mobile number or username is insufficient. Reject if unsure.</small>
+<input name="reference" placeholder="Review reference only" maxlength="100" minlength="8" required>
+<label><input type="checkbox" name="verified" required> Identity verified independently</label>
+<button name="action" value="Approved">Approve for 15 minutes</button><button formnovalidate name="action" value="Rejected">Reject</button></form>
+{% elif tab=='tickets' %}<a href="/ticket/{{r.id}}" class="btn">Open</a>
 {% elif tab in ['products','users','banners','payments','adjustments','verification','commissions','withdrawals','orders'] %}
 <form method="post" class="row">{{token()}}<input type="hidden" name="id" value="{{r.id}}">
 {% if tab=='products' %}<a href="?edit={{r.id}}" class="btn">Edit</a>{% if r.published %}<button name="action" value="archive">Unpublish</button>{% endif %}

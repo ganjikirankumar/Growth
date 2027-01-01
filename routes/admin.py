@@ -8,9 +8,17 @@ from services.payments import sync,reconcile,restore
 
 admin=Blueprint('admin',__name__)
 access={'finance':['recharges','reconciliation','referral_flags','payments','withdrawals','ledger','commissions','adjustments','refunds','sales'],'manager':['users','verification','referrals'],'support':['tickets','orders']}
-owner=['products','categories','coupons','banners','announcements','administrators','settings','audit']
+owner=['recovery','activity','products','categories','coupons','banners','announcements','administrators','settings','audit']
 queries={
-'users':'SELECT id,name,email,mobile,role,status,sponsor,created FROM users',
+'activity':"SELECT uid AS member_id,event,created FROM login_history WHERE uid IS NOT NULL",
+'recovery':"""SELECT r.id,r.uid,m.username,
+ r.status,r.expires,
+ r.reviewer,r.review_ref,r.created FROM recovery_requests r JOIN mobile_accounts m ON m.uid=r.uid""",
+'users':"""SELECT u.id,m.username,u.name,u.mobile,
+ CASE WHEN m.verified_at IS NULL THEN 'Unverified' ELSE 'Verified' END AS mobile_status,
+ u.created,(SELECT max(h.created) FROM login_history h WHERE h.uid=u.id AND h.event='Signed in') AS last_login,
+ u.code,u.sponsor,u.status,u.role,CASE WHEN substr(u.email,-8)='.invalid' THEN NULL ELSE u.email END AS email
+ FROM users u LEFT JOIN mobile_accounts m ON m.uid=u.id AND m.mobile=u.mobile""",
 'products':'SELECT * FROM products',
 'categories':'SELECT name FROM product_categories',
 'orders':'SELECT * FROM orders',
@@ -50,7 +58,19 @@ def edit_product():
 def act(tab):
     rid=field('id',80,True)
     action=field('action',50,True)
-    if tab=='products':
+    if tab=='recovery':
+        import time
+        item=one('SELECT * FROM recovery_requests WHERE id=?'+lock(),rid)
+        require(g.user['role']=='owner' and item and item['uid']!=uid() and item['status']=='Pending'
+            and item['expires']>time.time() and action in ('Approved','Rejected'),'Request unavailable.')
+        ref=field('reference',100,True)
+        if action=='Approved':
+            require(request.form.get('verified') and len(ref)>=8,'Independently verify identity and record a non-sensitive review reference.')
+            require(one("SELECT id FROM users WHERE id=? AND version=? AND role='member' AND status='active'",item['uid'],item['version']),'Account changed.')
+        run('UPDATE recovery_requests SET status=?,reviewer=?,review_ref=?,reviewed=?,expires=? WHERE id=?',
+            action,uid(),ref,now(),min(item['expires'],int(time.time())+900),rid)
+        notify(item['uid'],'Recovery request '+rid+' '+action.lower()+'.')
+    elif tab=='products':
         if action=='archive':run('UPDATE products SET published=0 WHERE id=?',rid)
         else:edit_product()
     elif tab=='categories':run('INSERT INTO product_categories VALUES(?) ON CONFLICT DO NOTHING',field('name',60))
@@ -62,7 +82,7 @@ def act(tab):
     elif tab=='users':
         require(action in ('active','suspended') and run("UPDATE users SET status=?,version=version+1 WHERE role='member' AND id=?",action,rid).rowcount,'Only member status can change.')
     elif tab=='administrators':
-        require(action in ('member','support','finance','manager') and run("UPDATE users SET role=?,version=version+1 WHERE id=? AND role<>'owner' AND NOT EXISTS (SELECT 1 FROM sandbox_authenticators WHERE uid=users.id)",action,rid).rowcount,'Select an existing verified member.')
+        require(action in ('member','support','finance','manager') and run("UPDATE users SET role=?,version=version+1 WHERE id=? AND role<>'owner' AND NOT EXISTS (SELECT 1 FROM sandbox_authenticators WHERE uid=users.id) AND substr(email,-8)<>'.invalid'",action,rid).rowcount,'Select an existing verified member.')
         notify(rid,'Your account role changed to '+action)
     elif tab=='verification':
         v=one("SELECT * FROM verification_requests WHERE id=? AND status='Pending'"+lock(),rid)
@@ -187,6 +207,9 @@ def panel(tab):
     if tab in queries:
         records=rows(queries[tab]+(' ORDER BY created DESC' if tab not in ('categories','coupons','sales') else ''))
         for r in records:
+            if tab=='recovery':
+                import time
+                if r.pop('expires')<=time.time() and r['status'] in ('Pending','Approved'):r['status']='Expired'
             if tab=='withdrawals':r['reason']=val('SELECT reason FROM withdrawal_decisions WHERE id=?',r['id']) or ''
             if tab=='commissions':r['flag']=val('SELECT reason FROM referral_reviews WHERE order_id=?',r['order_id']) or ''
             if tab=='verification':

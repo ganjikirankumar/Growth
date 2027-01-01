@@ -5,7 +5,7 @@
 {% macro select(n,options,current='',label='') %}<label>{{label or n|title}}<select name="{{n}}">{% for a in options %}<option {% if a==current %}selected{% endif %}>{{a}}</option>{% endfor %}</select></label>{% endmacro %}
 {% macro empty(msg='No records yet.') %}<p class="empty">{{msg}}</p>{% endmacro %}
 {% set brand=g.cfg.brand or 'Growth' %}{% set logo=g.cfg.logo or '/static/images/logo.svg' %}
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{brand}} · Grow Together, Earn Together</title><meta name="theme-color" content="#10583e"><link rel="icon" href="{{logo}}"><link rel="manifest" href="/static/manifest.webmanifest"><link rel="stylesheet" href="/static/css/main.css"><link rel="stylesheet" href="/static/css/plans.css"><script defer src="/static/js/app.js?v=3"></script></head>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{brand}} · Grow Together, Earn Together</title><meta name="theme-color" content="#10583e"><link rel="icon" href="{{logo}}"><link rel="manifest" href="/static/manifest.webmanifest"><link rel="stylesheet" href="/static/css/main.css"><link rel="stylesheet" href="/static/css/plans.css"><script defer src="/static/js/app.js?v=4"></script></head>
 <body {% if g.cfg.colour %}style="--green:{{g.cfg.colour}}"{% endif %}>
 <div class="notice">{{icon('Truck')}} Free delivery on orders of ₹999 and above{% if config.PRODUCTION and not config.LIVE %} · Sandbox{% endif %}</div>
 <header><div class="wrap row top"><a class="brand row" href="/"><img src="{{logo}}" alt="">{{brand}}</a>

@@ -1,0 +1,57 @@
+{% extends 'base.html' %}
+{% macro secret(label='Password',name='password',new=false) %}
+<label>{{label}}<span class="field"><input name="{{name}}" type="password" required {% if new %}minlength="8"{% endif %} maxlength="128" autocomplete="{{'new-password' if new else 'current-password'}}"><button type="button" class="plain" data-eye aria-label="Show or hide {{label|lower}}">{{icon('Eye')}}</button></span></label>
+{% endmacro %}
+{% macro new_passwords() %}
+{{secret('Password · 8+ characters','password',true)}}{{secret('Confirm password','confirm',true)}}
+{% endmacro %}
+{% macro identity() %}
+<label>Username or mobile number<input name="identity" type="text" required autocomplete="username" maxlength="160"></label>
+{% endmacro %}
+{% block body %}
+<link rel="stylesheet" href="/static/css/mobile-auth.css">
+<script defer src="/static/js/mobile-auth.js"></script>
+<section class="auth-stage">
+<form method="post" class="mobile-auth stack" data-mode="{{mode}}">
+{{token()}}
+<div class="auth-title"><img src="{{logo}}" alt="" width="44" height="44"><b>{{brand}}</b></div>
+<h2>{{dict(register='Create your account',password='Welcome back',forgot='Recover your account',key='Reset your password',request='Recovery request',financial='Confirm securely',legacy='Existing account recovery')[mode]}}</h2>
+{% if error %}<div role="alert" class="auth-error">{{error}}</div>{% endif %}
+{% if mode=='register' %}
+<label>Username<input name="username" value="{{request.form.get('username','')}}" required autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="30" pattern="[a-zA-Z][a-zA-Z0-9_]{2,29}" placeholder="Choose a username" title="Start with a letter. Use 3–30 letters, numbers or underscores."></label>
+<label>Mobile number<span class="phone-entry"><b>+91</b><input type="tel" name="mobile" required autocomplete="tel-national" inputmode="numeric" pattern="[6-9][0-9]{9}" title="Enter your 10-digit Indian mobile number" placeholder="10-digit mobile number" value="{{request.form.get('mobile','')}}"></span></label>
+{{new_passwords()}}
+<label><span>Referral code <span class="optional">(optional)</span></span><input name="ref" autocomplete="off" maxlength="30" placeholder="Enter referral code" value="{{request.form.get('ref',request.args.get('ref',''))}}"></label>
+<small data-ref-status aria-live="polite"></small>
+<label class="agree"><input type="checkbox" name="terms" required {% if request.form.get('terms') %}checked{% endif %}> <span>I accept the <a href="/info/Terms" target="_blank" rel="noopener">Terms and Conditions</a> and <a href="/info/Privacy" target="_blank" rel="noopener">Privacy Policy</a>.</span></label>
+<button>Register {{icon('ArrowRight')}}</button>
+<p>Already have an account? <a href="/login">Log in</a></p>
+{% elif mode=='password' %}
+{{identity()}}
+<small>Existing members can use their member ID or email. Admins sign in with email.</small>
+{{secret()}}
+<div class="row split"><label class="agree"><input type="checkbox" name="remember"> Remember me</label><a href="/forgot">Forgot password?</a></div>
+<button>Log in {{icon('ArrowRight')}}</button>
+<p>New to Growth? <a href="/register">Create new account</a></p>
+{% elif mode=='forgot' %}
+<a class="btn" href="/forgot/key">Use my private recovery key</a>
+<a href="/forgot/legacy">Use my existing email or authenticator</a>
+<h3>Request admin assistance</h3>
+<p>If you lost your recovery key, the owner must confirm your identity using independent evidence. A phone number alone is insufficient.</p>
+{{identity()}}<button>Request help</button>
+{% if session.recovery %}<a href="/forgot/request">View my latest request</a>{% endif %}
+{% elif mode=='request' %}
+<p>Request ID <strong>{{rid}}</strong></p>
+{% if approved %}
+<p>Identity confirmed. Reset your password within 15 minutes.</p>{{new_passwords()}}<button>Reset password</button>
+{% elif closed %}<p>This request is closed. <a href="/forgot">Return to recovery</a></p>
+{% else %}<p>For eligible accounts, requests stay open for 24 hours. Contact <a href="/info/Contact">Growth support</a> with this request ID for an identity check. Keep this browser and return here after approval. Never share your password or recovery key.</p><a class="btn" href="/forgot/request">Check status</a>{% endif %}
+{% elif mode=='key' %}{{identity()}}{{input('key','Private recovery key','password')}}{{new_passwords()}}<button>Reset password</button>
+{% elif mode=='financial' %}
+<p>Confirm your {{'withdrawal' if action=='withdrawal' else 'account verification request'}} within five minutes.</p>{{secret()}}{{input('key','Private recovery key','password')}}<button>Confirm request</button><a href="/dashboard">Cancel</a>
+{% elif mode=='legacy' %}
+<p>Use the email on your existing account or the member ID linked to your authenticator.</p>{{input('email','Email or member ID')}}<button>Continue</button>
+{% endif %}
+{% if mode not in ['password','register','financial'] %}<a href="/login">Back to login</a>{% endif %}
+</form></section>
+{% endblock %}

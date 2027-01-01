@@ -10,6 +10,11 @@ auth=Blueprint('auth',__name__)
 def history(event,user=None):
     insert('login_history',id=new(),uid=user,source=request.remote_addr,event=event,created=now())
 def challenge(email,purpose,payload):
+    if email.endswith('@mobile.invalid') and purpose in ('withdrawal','verification'):
+        cid=new()
+        insert('challenges',id=cid,email=email,purpose='financial',digest='',payload=seal([purpose,payload]),expires=int(time.time())+300)
+        session['cid']=cid
+        return redirect('/security-check')
     if email.endswith('@sandbox.invalid') and purpose in ('withdrawal','verification') and not app.config['LIVE']:
         payload=dict(id=payload[0],version=payload[1],action=purpose,fields=payload[2])
         purpose='operation'
@@ -19,7 +24,7 @@ def challenge(email,purpose,payload):
     cid=new()
     insert('challenges',id=cid,email=email,purpose=purpose,digest=hmac.digest(app.secret_key.encode(),(cid+code).encode(),'sha256').hex(),payload=seal(payload),expires=int(time.time())+600)
     if email and purpose not in ('enroll','recover','staffcode','operation'):
-        require(not email.endswith('@sandbox.invalid'),'This action requires an email-verified account.')
+        require(not email.endswith('.invalid'),'This action requires an email-verified account.')
         if app.testing:app.extensions['code']=code
         elif os.getenv('RESEND_API_KEY'):
             from services.mail import send_email
@@ -41,9 +46,9 @@ def challenge(email,purpose,payload):
         else:raise Problem('Verification email is not configured.')
     session['cid']=cid
     return redirect('/verify')
-def password():
+def password(minimum=12):
     p=request.form.get('password','')
-    require(12<=len(p)<=128 and p==request.form.get('confirm'),'Passwords must match and contain 12–128 characters.')
+    require(minimum<=len(p)<=128 and p.strip() and p==request.form.get('confirm'),f'Passwords must match and contain {minimum} to 128 characters.')
     return generate_password_hash(p)
 def signed(user,remember,otp=False):
     if user['role']!='member' and not (otp and admin_identity(user)):abort(403)
@@ -59,9 +64,6 @@ def account(name,email,mobile,pw,sponsor=None,role='member'):
     notify(mid,'Welcome to Growth. Your member ID is '+mid)
     if sponsor:notify(sponsor,'A new member joined via your invitation.')
     return mid
-def sandbox_signup():
-    return app.config['PRODUCTION'] and not app.config['LIVE'] and not (os.getenv('RESEND_API_KEY') or os.getenv('SMTP_HOST'))
-
 def authenticator(key):
     return TOTP(base64.b32decode(key),6,SHA1(),30)
 
@@ -87,7 +89,7 @@ def sandbox_verify(c):
         if data.get('grant'):
             require(one("SELECT id FROM challenges WHERE id='first-owner' AND purpose='owner-invite' AND email=? AND digest=? AND expires>?"+lock(),c['email'],data['grant'],int(time.time())),'Invitation expired or already used.')
             require(not val("SELECT count(*) FROM users WHERE role='owner' OR email=?",c['email']),'Owner setup already completed.')
-        else:require(sandbox_signup() and g.cfg.get('registration')!='off','Registration is closed.')
+        else:raise Problem('Please restart registration with your mobile number.')
         key=data['key']
         if request.method=='GET':
             from reportlab.graphics.barcode import createBarcodeDrawing
@@ -129,34 +131,18 @@ def sandbox_verify(c):
     session.clear()
     return go('/login','Password updated. Sign in with your member ID.')
 
-@auth.route('/register',methods=['GET','POST'])
-def register():
-    if app.config['PRODUCTION'] and not sandbox_signup() and not (os.getenv('RESEND_API_KEY') or os.getenv('SMTP_HOST')):
-        return render_template('message.html',title='Registration opens soon',message='Email verification is being configured. You can browse the catalogue in the meantime.')
-    if g.cfg.get('registration')=='off':raise Problem('Registration is closed.')
-    if request.method=='POST':
-        require(request.form.get('terms'),'Accept the terms to continue.')
-        ref=field('ref',30,True).upper()
-        sponsor=val("SELECT id FROM users WHERE code=? AND status='active'",ref)
-        require(not ref or g.cfg.get('referrals')!='off','Referrals disabled.')
-        require(not ref or sponsor,'Invalid sponsor code.')
-        if sandbox_signup():
-            return challenge(new().lower()+'@sandbox.invalid','enroll',dict(name=field('name',80),pw=password(),sponsor=sponsor or None,key=base64.b32encode(secrets.token_bytes(20)).decode()))
-        email=field('email').lower()
-        require(hashlib.sha256(email.encode()).hexdigest()!=g.cfg.get('admin_email_sha256'),'This email is reserved.')
-        mobile=field('mobile')
-        require(re.fullmatch(r'[^@\s,;<>]+@[\w.-]+\.[a-z]{2,}',email) and re.fullmatch(r'[6-9]\d{9}',mobile),'Enter a valid email and Indian mobile number.')
-        require(not one('SELECT id FROM users WHERE mobile=? OR email=?',mobile,email),'Mobile number or email already registered.')
-        return challenge(email,'register',[field('name',80),email,mobile,password(),sponsor or None])
-    return render_template('auth.html',mode='register',sandbox=sandbox_signup())
 @auth.route('/login',methods=['GET','POST'])
 def login():
     if request.method=='POST':
         key=field('identity')
-        u=one('SELECT * FROM users WHERE id=? OR mobile=? OR email=?',key.upper(),key,key.lower())
+        phone=key
+        if key.startswith('+91'):phone=re.sub('[ ()-]','',key[3:])
+        u=one("""SELECT * FROM users WHERE id=? OR mobile=? OR email=?
+            OR id=(SELECT uid FROM mobile_accounts WHERE lower(username)=?)""",key.upper(),phone,key.lower(),key.lower())
+        if u and u['email'].endswith('@mobile.invalid') and key.lower()==u['email']:u={}
         if u and u['role']!='member' and g.cfg.get('admin_email_sha256'):
             if not admin_identity(u) or key.lower()!=u['email']:u={}
-        if not u or (u['email'].endswith('@sandbox.invalid') and (app.config['LIVE'] or key.upper()!=u['id'])) or u['status']!='active' or not check_password_hash(u['password'],field('password',128)):
+        if not u or (u['email'].endswith('@sandbox.invalid') and (app.config['LIVE'] or key.upper()!=u['id'])) or u['status']!='active' or not check_password_hash(u['password'],request.form.get('password','')[:129]):
             history('Failed login',u.get('id'))
             return go('/login','Invalid sign-in details or inactive account.')
         remember=bool(request.form.get('remember'))
@@ -164,8 +150,8 @@ def login():
             return challenge(u['id'],'staffcode',dict(id=u['id'],version=u['version']))
         if u['role']!='member':return challenge(u['email'],'admin',[u['id'],u['version']])
         return signed(u,remember)
-    return render_template('auth.html',mode='login')
-@auth.route('/forgot',methods=['GET','POST'])
+    return render_template('mobile.html',mode='password')
+@auth.route('/forgot/legacy',methods=['GET','POST'])
 def forgot():
     if request.method=='POST':
         identity=field('email').lower()
@@ -173,12 +159,13 @@ def forgot():
             return challenge(identity,'recover',dict(id=identity.upper(),version=val('SELECT version FROM users WHERE id=?',identity.upper())))
         u=one("SELECT * FROM users WHERE email=? AND status='active'",identity)
         return challenge(u.get('email',''),'reset',[u.get('id'),u.get('version')])
-    return render_template('auth.html',mode='forgot')
+    return render_template('mobile.html',mode='legacy')
 @auth.route('/verify',methods=['GET','POST'])
 def verify():
     c=one('SELECT * FROM challenges WHERE id=?'+lock(),session.get('cid',''))
     require(c and c['expires']>time.time() and c['attempts']<5,'Code expired. Please start again.')
     k=c['purpose']
+    if k=='financial':return redirect('/security-check')
     if k in ('enroll','recover','staffcode','operation'):return sandbox_verify(c)
     if request.method=='GET':return render_template('auth.html',mode='verify',purpose=k,local=not app.config['PRODUCTION'] and not os.getenv('SMTP_HOST') and not os.getenv('RESEND_API_KEY'))
     digest=hmac.digest(app.secret_key.encode(),(c['id']+field('otp',8)).encode(),'sha256').hex()
@@ -187,11 +174,6 @@ def verify():
         return go('/verify','Invalid code. Five attempts allowed.')
     data=unseal(c['payload'])
     run('DELETE FROM challenges WHERE id=?',c['id'])
-    if k=='register':
-        require(not one('SELECT id FROM users WHERE mobile=? OR email=?',data[2],data[1]),'Already registered.')
-        mid=account(*data)
-        session.clear()
-        return go('/login','Registration confirmed. Your ID is '+mid)
     user=one("SELECT * FROM users WHERE id=? AND status='active'"+lock(),data[0])
     require(user and user['version']==data[1],'Please sign in again.')
     if k=='admin':return signed(user,False,otp=True)

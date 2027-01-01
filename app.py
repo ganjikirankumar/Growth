@@ -3,6 +3,7 @@ import time,click
 from config import Config
 from models import *
 from routes.auth import auth,account,generate_password_hash
+from routes.mobile import mobile_auth
 from routes.shop import shop
 from routes.member import member
 from routes.admin import admin
@@ -15,7 +16,7 @@ def create_app(overrides=None):
     site=Flask(__name__)
     site.config.from_object(Config)
     if overrides:site.config.update(overrides)
-    for blueprint in (auth,shop,member,admin,payments,plans,reports):site.register_blueprint(blueprint)
+    for blueprint in (auth,mobile_auth,shop,member,admin,payments,plans,reports):site.register_blueprint(blueprint)
     site.jinja_env.filters['money']=money
     site.jinja_env.globals.update(auto_payout=payouts.automatic,wallet_enabled=wallet_enabled,gateway=gateway,payouts_enabled=payouts.enabled)
     if site.config['LIVE']:
@@ -46,13 +47,22 @@ def create_app(overrides=None):
         if request.endpoint in ('payments.create_order','payments.verify_payment') and not g.user:
             return {'error':'Please sign in again.'},401
         if g.user:g.count=val("SELECT sum(quantity) FROM cart_items WHERE uid=?",uid())
-        if request.method=='POST' and request.endpoint in ['auth.login','auth.owner_setup','auth.register','auth.forgot','auth.verify']:
-            if val("SELECT count(*) FROM login_history WHERE source=? AND created>? AND event='Attempt'",request.remote_addr,now(600))>=30:abort(429)
-            from routes.auth import history
-            history('Attempt')
         if g.cfg.get('maintenance')=='on' and not (g.user and g.user['role']=='owner') and request.endpoint not in ('auth.login','auth.verify','auth.logout','payments.hook','payments.payout_hook'):
             return 'Growth is under maintenance. Please return later.',503
     csrf.init_app(site)
+    @site.before_request
+    def limit_auth():
+        if request.method!='POST' or request.blueprint not in ('auth','mobile_auth') or request.endpoint=='auth.logout':return
+        from routes.auth import history
+        action=request.endpoint
+        limit=60 if action=='mobile_auth.check_referral' else 8 if action in ('mobile_auth.register','mobile_auth.recovery') else 30
+        if pg():run('SELECT pg_advisory_xact_lock(?)',int(hashlib.sha256((request.remote_addr or 'local').encode()).hexdigest()[:15],16))
+        if val('SELECT count(*) FROM login_history WHERE source=? AND created>? AND event=?',request.remote_addr,now(600),action)>=limit:
+            return render_template('message.html',title='Please wait',message='Too many attempts. Try again in ten minutes.'),429
+        history(action)
+        # Keep unsuccessful attempts even if the following form transaction rolls back.
+        db().commit()
+        if not pg():db().execute('BEGIN IMMEDIATE')
     @site.after_request
     def finish(res):
         if 'db' in g:
