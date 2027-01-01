@@ -173,18 +173,23 @@ class GrowthTests(unittest.TestCase):
         from routes.auth import authenticator
         from models import insert
         invite=secrets.token_urlsafe(32)
+        from models import save_setting
         with self.app.app_context():
+            save_setting('admin_email_sha256',hashlib.sha256(b'new@example.org').hexdigest())
             run("UPDATE users SET role='member' WHERE id=?",self.owner)
             insert('challenges',id='first-owner',email='new@example.org',purpose='owner-invite',
                 digest=hashlib.sha256(invite.encode()).hexdigest(),expires=int(time.time())+3600)
             db().commit()
         data=dict(name='New owner',email='new@example.org',password=self.pw,confirm=self.pw)
+        self.as_user(self.staff)
+        self.get('/admin',403)
         self.get('/owner-setup')
         self.send('/owner-setup',400,invitation='incorrect',**data)
         self.send('/owner-setup',invitation=invite,**data)
         key=re.search(rb'>([A-Z2-7]{32})</code>',self.get('/verify').data)[1].decode()
         self.assertEqual(self.send('/verify',otp=authenticator(key).generate(int(time.time())).decode()).location,'/admin')
         self.get('/admin')
+        self.send('/admin/administrators',403,id=self.sponsor,action='manager')
         self.send('/logout')
         self.get('/owner-setup',404)
         with self.app.app_context():

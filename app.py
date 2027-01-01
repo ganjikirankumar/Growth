@@ -35,6 +35,11 @@ def create_app(overrides=None):
             return 'Database and payment environments must match.',503
         if session.get('uid'):
             g.user=one("SELECT * FROM users WHERE id=? AND version=? AND status='active'",session['uid'],session.get('v'))
+            if g.user and g.user['role']!='member' and g.cfg.get('admin_email_sha256'):
+                if not admin_identity(g.user) or session.get('otp_uid')!=g.user['id']:
+                    session.clear()
+                    g.user=None
+                    abort(403)
             if not g.user or time.time()-session.get('since',0)>(1209600 if session.permanent and g.user['role']=='member' else 7200):
                 session.clear()
                 g.user=None
@@ -110,6 +115,7 @@ def create_app(overrides=None):
     @click.option('--mobile',prompt=True)
     @click.password_option()
     def owner(email,mobile,password):
+        if settings().get('admin_email_sha256'):raise click.ClickException('Use the restricted invitation.')
         if val("SELECT count(*) FROM users WHERE role='owner'"):raise click.ClickException('Owner exists.')
         if len(password)<14 or not re.fullmatch(r'[6-9]\d{9}',mobile) or not re.fullmatch(r'[^@\s,;<>]+@[\w.-]+\.[a-zA-Z]{2,}',email):raise click.ClickException('Check email, phone and password (14+ characters).')
         account('Growth Owner',email.lower(),mobile,generate_password_hash(password),role='owner')
@@ -117,6 +123,7 @@ def create_app(overrides=None):
     @site.cli.command('sandbox-owner')
     @click.argument('member_id')
     def sandbox_owner(member_id):
+        if settings().get('admin_email_sha256'):raise click.ClickException('Use the restricted invitation.')
         if site.config['LIVE'] or settings().get('environment')=='live':raise click.ClickException('Sandbox only.')
         if pg():run('LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE')
         if val("SELECT count(*) FROM users WHERE role='owner'"):raise click.ClickException('Owner exists.')

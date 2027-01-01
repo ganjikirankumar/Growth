@@ -174,6 +174,7 @@ def panel(tab):
     role=g.user['role']
     tabs=['overview']+(owner+sum(access.values(),[]) if role=='owner' else access[role])
     if app.config['LIVE'] and 'adjustments' in tabs:tabs.remove('adjustments')
+    if g.cfg.get('admin_email_sha256') and 'administrators' in tabs:tabs.remove('administrators')
     if tab not in tabs:abort(403)
     if request.method=='POST':
         act(tab)

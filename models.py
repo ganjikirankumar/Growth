@@ -86,6 +86,10 @@ def seal(data):
     return cipher().encrypt(json.dumps(data).encode()).decode()
 def unseal(data):
     return json.loads(cipher().decrypt(data.encode()))
+def admin_identity(user):
+    restriction=g.cfg.get('admin_email_sha256')
+    return not restriction or (user['role']=='owner' and hashlib.sha256(user['email'].lower().encode()).hexdigest()==restriction)
+
 def allowed(*roles):
     def decorator(fn):
         @wraps(fn)

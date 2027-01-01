@@ -45,8 +45,10 @@ def password():
     p=request.form.get('password','')
     require(12<=len(p)<=128 and p==request.form.get('confirm'),'Passwords must match and contain 12–128 characters.')
     return generate_password_hash(p)
-def signed(user,remember):
+def signed(user,remember,otp=False):
+    if user['role']!='member' and not (otp and admin_identity(user)):abort(403)
     session.clear()
+    if otp:session['otp_uid']=user['id']
     session.permanent=remember
     session.update(uid=user['id'],v=user['version'],since=int(time.time()))
     history('Signed in',user['id'])
@@ -68,6 +70,7 @@ def owner_setup():
     if app.config['LIVE'] or val("SELECT count(*) FROM users WHERE role='owner'"):abort(404)
     if request.method=='GET':return render_template('owner_setup.html')
     email=field('email').lower()
+    require(admin_identity(dict(role='owner',email=email)),'Invitation expired or invalid.')
     digest=hashlib.sha256(field('invitation',100).encode()).hexdigest()
     grant=one("SELECT * FROM challenges WHERE id='first-owner' AND purpose='owner-invite' AND expires>?",int(time.time()))
     require(grant and hmac.compare_digest(grant['digest'],digest) and grant['email']==email,'Invitation expired or invalid.')
@@ -112,7 +115,7 @@ def sandbox_verify(c):
         mid=account(data['name'],c['email'],'test-'+c['id'],data['pw'],data['sponsor'],role)
         insert('sandbox_authenticators',uid=mid,secret=seal(key),last_step=match)
         run('UPDATE users SET notify=0 WHERE id=?',mid)
-        response=signed(one('SELECT * FROM users WHERE id=?',mid),False)
+        response=signed(one('SELECT * FROM users WHERE id=?',mid),False,otp=True)
         flash('Owner access active. Keep your authenticator for future sign-ins.' if role=='owner' else 'Save your member ID '+mid+' for login and keep your authenticator for password recovery.')
         return response
     run('UPDATE sandbox_authenticators SET last_step=? WHERE uid=?',match,row['uid'])
@@ -121,7 +124,7 @@ def sandbox_verify(c):
         from routes.member import confirm
         return confirm(data['action'],data['fields'])
     if c['purpose']=='staffcode':
-        return signed(one('SELECT * FROM users WHERE id=?',row['uid']),False)
+        return signed(one('SELECT * FROM users WHERE id=?',row['uid']),False,otp=True)
     run('UPDATE users SET password=?,version=version+1 WHERE id=?',password(),row['uid'])
     session.clear()
     return go('/login','Password updated. Sign in with your member ID.')
@@ -140,6 +143,7 @@ def register():
         if sandbox_signup():
             return challenge(new().lower()+'@sandbox.invalid','enroll',dict(name=field('name',80),pw=password(),sponsor=sponsor or None,key=base64.b32encode(secrets.token_bytes(20)).decode()))
         email=field('email').lower()
+        require(hashlib.sha256(email.encode()).hexdigest()!=g.cfg.get('admin_email_sha256'),'This email is reserved.')
         mobile=field('mobile')
         require(re.fullmatch(r'[^@\s,;<>]+@[\w.-]+\.[a-z]{2,}',email) and re.fullmatch(r'[6-9]\d{9}',mobile),'Enter a valid email and Indian mobile number.')
         require(not one('SELECT id FROM users WHERE mobile=? OR email=?',mobile,email),'Mobile number or email already registered.')
@@ -150,6 +154,8 @@ def login():
     if request.method=='POST':
         key=field('identity')
         u=one('SELECT * FROM users WHERE id=? OR mobile=? OR email=?',key.upper(),key,key.lower())
+        if u and u['role']!='member' and g.cfg.get('admin_email_sha256'):
+            if not admin_identity(u) or key.lower()!=u['email']:u={}
         if not u or (u['email'].endswith('@sandbox.invalid') and (app.config['LIVE'] or key.upper()!=u['id'])) or u['status']!='active' or not check_password_hash(u['password'],field('password',128)):
             history('Failed login',u.get('id'))
             return go('/login','Invalid sign-in details or inactive account.')
@@ -188,7 +194,7 @@ def verify():
         return go('/login','Registration confirmed. Your ID is '+mid)
     user=one("SELECT * FROM users WHERE id=? AND status='active'"+lock(),data[0])
     require(user and user['version']==data[1],'Please sign in again.')
-    if k=='admin':return signed(user,False)
+    if k=='admin':return signed(user,False,otp=True)
     if k=='reset':
         run('UPDATE users SET password=?,version=version+1 WHERE id=?',password(),data[0])
         notify(data[0],'Password reset. Previous sessions revoked.')
