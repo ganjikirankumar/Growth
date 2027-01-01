@@ -1,0 +1,108 @@
+from flask import Flask,send_from_directory,Response
+import time,click
+from config import Config
+from models import *
+from routes.auth import auth,account,generate_password_hash
+from routes.shop import shop
+from routes.member import member
+from routes.admin import admin
+from services.payments import payments
+
+def create_app(overrides=None):
+    site=Flask(__name__)
+    site.config.from_object(Config)
+    if overrides:site.config.update(overrides)
+    for blueprint in (auth,shop,member,admin,payments):site.register_blueprint(blueprint)
+    site.jinja_env.filters['money']=money
+    site.jinja_env.globals.update(gateway=gateway)
+    if site.config['PRODUCTION']:
+        from werkzeug.middleware.proxy_fix import ProxyFix
+        site.wsgi_app=ProxyFix(site.wsgi_app,x_for=1,x_proto=1)
+    @site.before_request
+    def load():
+        g.user=None
+        g.cfg={}
+        g.count=0
+        if request.endpoint in ('static','health','worker'):return
+        g.cfg=settings()
+        if session.get('uid'):
+            g.user=one("SELECT * FROM users WHERE id=? AND version=? AND status='active'",session['uid'],session.get('v'))
+            if not g.user or time.time()-session.get('since',0)>(1209600 if session.permanent and g.user['role']=='member' else 7200):
+                session.clear()
+                g.user=None
+        if g.user:g.count=val("SELECT sum(quantity) FROM cart_items WHERE uid=?",uid())
+        if request.method=='POST' and request.endpoint in ['auth.login','auth.register','auth.forgot','auth.verify']:
+            if val("SELECT count(*) FROM login_history WHERE source=? AND created>? AND event='Attempt'",request.remote_addr,now(600))>=30:abort(429)
+            from routes.auth import history
+            history('Attempt')
+        if g.cfg.get('maintenance')=='on' and not (g.user and g.user['role']=='owner') and request.endpoint not in ('auth.login','auth.verify','auth.logout','payments.hook'):
+            return 'Growth is under maintenance. Please return later.',503
+    csrf.init_app(site)
+    @site.after_request
+    def finish(res):
+        if 'db' in g:
+            if res.status_code<400:
+                g.db.commit()
+                for email,msg in g.get('outbox',[]):
+                    from services.mail import send_email
+                    try:send_email(email,'Growth account update',msg)
+                    except Exception:site.logger.warning('Email update could not be delivered')
+            else:g.db.rollback()
+        res.headers['X-Content-Type-Options']='nosniff'
+        res.headers['X-Frame-Options']='DENY'
+        res.headers['Referrer-Policy']='strict-origin-when-cross-origin'
+        res.headers['Content-Security-Policy']="default-src 'self'; script-src 'self' https://checkout.razorpay.com https://cdn.jsdelivr.net; frame-src https://*.razorpay.com; connect-src 'self' https://*.razorpay.com; img-src 'self' data: https://*.razorpay.com; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+        if site.config['PRODUCTION']:res.headers['Strict-Transport-Security']='max-age=31536000'
+        if request.endpoint!='static':res.headers['Cache-Control']='private, no-store'
+        return res
+    @site.teardown_appcontext
+    def close(exc):
+        if 'db' in g:g.db.close()
+    @site.errorhandler(Problem)
+    def problem(e):
+        if 'db' in g:g.db.rollback()
+        if request.endpoint=='payments.hook':return 'Rejected',400
+        return render_template('message.html',title='Please check your details',message=str(e)),400
+    @site.get('/health')
+    def health():
+        return {'status':'online','mode':'sandbox'}
+    @site.get('/health/db')
+    def db_health():
+        one("SELECT id FROM users LIMIT 1")
+        return {'database':'ready'}
+    @site.get('/sw.js')
+    def worker():return send_from_directory('static','sw.js')
+    @site.get('/media/<mid>')
+    def media(mid):
+        m=one('SELECT * FROM media WHERE id=?',mid)
+        if not m or (m['private'] and (not g.user or (m['uid']!=uid() and g.user['role'] not in ('owner','support')))):abort(404)
+        return Response(base64.b64decode(unseal(m['content'])),mimetype='image/webp')
+    @site.cli.command('init')
+    @click.option('--samples',is_flag=True)
+    def setup(samples):
+        init_schema()
+        if samples and not site.config['PRODUCTION']:seed()
+    @site.cli.command('sandbox-catalogue')
+    def catalogue():
+        if not val('SELECT count(*) FROM products'):
+            seed()
+    @site.cli.command('owner')
+    @click.option('--email',prompt=True)
+    @click.option('--mobile',prompt=True)
+    @click.password_option()
+    def owner(email,mobile,password):
+        if val("SELECT count(*) FROM users WHERE role='owner'"):raise click.ClickException('Owner exists.')
+        if len(password)<14 or not re.fullmatch(r'[6-9]\d{9}',mobile) or not re.fullmatch(r'[^@\s,;<>]+@[\w.-]+\.[a-zA-Z]{2,}',email):raise click.ClickException('Check email, phone and password (14+ characters).')
+        account('Growth Owner',email.lower(),mobile,generate_password_hash(password),role='owner')
+        db().commit()
+    return site
+app=create_app()
+if __name__=='__main__':
+    with app.app_context():
+        init_schema()
+        if not pg() and not val('SELECT count(*) FROM products'):seed()
+    print('Growth · http://127.0.0.1:'+str(app.config['PORT']),flush=True)
+    if os.getenv('GROWTH_OPEN')=='1':
+        import threading,webbrowser
+        threading.Timer(1.5,lambda:webbrowser.open('http://127.0.0.1:'+str(app.config['PORT']))).start()
+    app.run(host='127.0.0.1',port=app.config['PORT'],debug=False)

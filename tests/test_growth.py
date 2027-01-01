@@ -1,0 +1,230 @@
+import unittest,tempfile,os,io,hmac,json
+from unittest.mock import patch
+from app import create_app
+from models import db,init_schema,seed,val,one,run,summary,post,rows
+from routes.auth import account,generate_password_hash
+from routes.admin import owner,access
+from PIL import Image
+
+class GrowthTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.pw='long-test-passphrase'
+        cls.hashed=generate_password_hash(cls.pw)
+    def setUp(self):
+        folder=tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.app=create_app(dict(TESTING=True,DATABASE=os.path.join(folder.name,'test.db'),SECRET_KEY='temp',WTF_CSRF_ENABLED=False,PRODUCTION=False,SESSION_COOKIE_SECURE=False,RZ_ID='rzp_test_fixture',RZ_SECRET='test-only',RZ_HOOK='fixture'))
+        self.c=self.app.test_client()
+        with self.app.app_context():
+            init_schema()
+            seed()
+            self.owner=account('Owner','owner@example.org','9123456780',self.hashed,role='owner')
+            self.sponsor=account('Sponsor','s@example.org','9123456781',self.hashed)
+            self.buyer=account('Test','t@example.org','9123456782',self.hashed,self.sponsor)
+            self.staff=account('Staff','f@example.org','9123456783',self.hashed,role='finance')
+            db().commit()
+    def as_user(self,u):
+        with self.c.session_transaction() as s:
+            s.clear()
+            s.update(uid=u,v=0,since=2100000000)
+    def get(self,url,expected=200):
+        r=self.c.get(url)
+        self.addCleanup(r.close)
+        self.assertEqual(r.status_code,expected,url)
+        return r
+    def send(self,url,expected=302,**fields):
+        r=self.c.post(url,data=fields)
+        self.assertEqual(r.status_code,expected,(url,r.get_data(as_text=True).split('class="pre">')[-1][:150]))
+        return r
+    def otp(self,**kwargs):
+        self.send('/verify',otp=self.app.extensions['code'],**kwargs)
+    def test_signup_recovery(self):
+        with self.app.app_context():ref=val('select code from users where id=?',self.sponsor)
+        data=dict(name='New',email='new@example.org',mobile='9123456784',terms='yes',password=self.pw,confirm=self.pw,ref=ref)
+        self.send('/register',**data)
+        self.get('/verify')
+        self.send('/verify',otp='invalid')
+        self.otp()
+        self.send('/register',400,**data)
+        self.send('/login',identity=data['mobile'],password=self.pw)
+        self.get('/dashboard')
+        with self.app.app_context():self.assertEqual(val('select sponsor from users where email=?',data['email']),self.sponsor)
+        self.send('/logout')
+        self.send('/forgot',email=data['email'])
+        self.otp(password='another-password',confirm='another-password')
+        self.send('/login',identity=data['email'],password='another-password')
+        self.get('/dashboard')
+    def test_routes(self):
+        for u in ['','login','register','forgot','info/Terms','products','products/GR001','health','sw.js','static/manifest.webmanifest']:self.get('/'+u)
+        self.as_user(self.buyer)
+        for u in 'dashboard team profile wallet earnings verify-account support notifications invite settings withdraw deposit history cart orders invite.svg api/v1/me'.split():self.get('/'+u)
+        self.send('/support',subject='Test',message='Help')
+        with self.app.app_context():tid=val('SELECT id FROM support_tickets')
+        self.get('/ticket/'+tid)
+        self.as_user(self.owner)
+        for u in owner+sum(access.values(),[]):self.get('/admin/'+u)
+        self.send('/ticket/'+tid,message='Reply',status='Resolved')
+        self.get('/admin/users?export=csv')
+        self.get('/admin/users?export=pdf')
+    def test_admin(self):
+        self.send('/login',identity=self.owner,password=self.pw)
+        self.get('/admin',302)
+        self.otp()
+        self.get('/admin')
+        self.send('/admin/administrators',id=self.sponsor,action='support')
+        f=io.BytesIO()
+        Image.new('RGB',(64,64)).save(f,'PNG')
+        f.seek(0)
+        self.send('/admin/products',name='Test seeds',spec='100 g',price='2.89',mrp='3',rate='4',stock='20',category='Seeds',description='Info',delivery='1 day',published='1',images=(f,'seed.png'))
+        self.assertIn(b'Test seeds',self.get('/products').data)
+        self.as_user(self.staff)
+        self.get('/admin/products',403)
+        self.send('/admin/products',403,name='no')
+        self.as_user(self.buyer)
+        self.get('/admin',403)
+        self.send('/admin/users',403,action='active')
+    def checkout(self,method='Reserve'):
+        self.as_user(self.buyer)
+        self.send('/cart/GR001',quantity=2)
+        self.get('/cart')
+        self.send('/cart',checkout='1',quote='22700',address='123 Test Street 500000',method=method)
+        with self.app.app_context():return val('SELECT id FROM orders')
+    def test_reservation(self):
+        oid=self.checkout()
+        self.get('/orders')
+        self.get('/receipt/'+oid)
+        self.as_user(self.sponsor)
+        self.get('/receipt/'+oid,404)
+        self.as_user(self.buyer)
+        self.send('/orders',order=oid)
+        self.send('/orders',400,order=oid)
+        with self.app.app_context():
+            self.assertEqual(val("SELECT stock FROM products WHERE id='GR001'"),25)
+            self.assertEqual(val('SELECT count(*) FROM commissions'),0)
+    def test_wallet(self):
+        self.as_user(self.buyer)
+        self.send('/cart/GR001',quantity=1)
+        self.send('/cart',400,checkout='1',quote='13800',method='Wallet',address='123 Test Street')
+        with self.app.app_context():
+            post(self.buyer,14000,'Deposit','fixture')
+            db().commit()
+        self.send('/cart',checkout='1',quote='13800',method='Wallet',address='123 Test Street')
+        with self.app.app_context():
+            self.assertEqual(summary(self.buyer)['balance'],200)
+            self.assertEqual(summary(self.buyer)['eligible'],0)
+            oid=val('SELECT id FROM orders')
+            lid=val('SELECT id FROM wallet_ledger LIMIT 1')
+            with self.assertRaises(Exception):run('UPDATE wallet_ledger SET amount=1')
+        self.get('/receipt/'+lid)
+        self.as_user(self.owner)
+        self.send('/admin/orders',id=oid,action='Refunded')
+        self.send('/admin/orders',400,id=oid,action='Refunded')
+        with self.app.app_context():self.assertEqual(summary(self.buyer)['balance'],14000)
+    def remote(self,path,data=None):
+        if path=='orders':return dict(id='order_test',currency='INR',amount=data['amount'])
+        if path=='orders/order_test':return dict(status='paid',currency='INR',amount_paid=self.amount)
+        if path=='payments/pay_test':return dict(id='pay_test',order_id='order_test',status=self.status,captured=True,amount=self.amount,currency='INR',amount_refunded=self.amount if self.status=='refunded' else 0)
+        if path=='payments/pay_test/refunds':return dict(items=[dict(status='processed',amount=self.amount,payment_id='pay_test',id='refund_test')])
+        if path=='payments/pay_test/refund':
+            self.status='refunded'
+            return dict(status='processed',id='refund_test')
+        raise AssertionError(path)
+    def capture(self,tid):
+        sig=hmac.digest(b'test-only',b'order_test|pay_test','sha256').hex()
+        self.send('/pay/'+tid,400,payment='pay_test',signature='bad')
+        self.send('/pay/'+tid,payment='pay_test',signature=sig)
+        self.send('/pay/'+tid,payment='pay_test',signature=sig)
+    def test_payment_and_refund(self):
+        self.amount,self.status=22700,'captured'
+        with patch('services.payments.api',self.remote):
+            oid=self.checkout('Razorpay')
+            with self.app.app_context():tid=val('SELECT id FROM payment_transactions')
+            self.get('/pay/'+tid)
+            self.capture(tid)
+            self.as_user(self.owner)
+            with self.app.app_context():
+                cid=val('SELECT id FROM commissions')
+                self.assertEqual(val('SELECT count(*) FROM commissions'),1)
+            self.send('/admin/commissions',400,id=cid,action='Approve')
+            for action in ('Processing','Shipped','Delivered'):self.send('/admin/orders',id=oid,action=action)
+            self.send('/admin/commissions',id=cid,action='Approve')
+            with self.app.app_context():self.assertEqual(summary(self.sponsor)['eligible'],890)
+            self.send('/admin/payments',id=tid,action='refund')
+            with self.app.app_context():
+                self.assertEqual(summary(self.sponsor)['balance'],0)
+                self.assertEqual(val('SELECT status FROM orders'),'Refunded')
+    def test_deposit_webhook(self):
+        self.amount,self.status=12000,'captured'
+        self.as_user(self.buyer)
+        with patch('services.payments.api',self.remote):
+            self.send('/deposit',amount='120')
+            data=json.dumps({'event':'payment.captured','payload':{'payment':{'entity':self.remote('payments/pay_test')}}}).encode()
+            url='/webhook/razorpay'
+            self.assertEqual(self.c.post(url,data=data).status_code,403)
+            for i in range(2):
+                r=self.c.post(url,data=data,content_type='application/json',headers={'X-Razorpay-Signature':hmac.digest(b'fixture',data,'sha256').hex()})
+                self.assertEqual(r.status_code,204)
+            with self.app.app_context():
+                self.assertEqual(summary(self.buyer)['balance'],12000)
+                self.assertEqual(summary(self.buyer)['eligible'],0)
+    def test_withdraw(self):
+        self.as_user(self.buyer)
+        for fields in [dict(kind='Identity',dob='1995-01-01',address='Test city',reference='TEST'),dict(kind='UPI',upi='sample@bank')]:
+            self.send('/verify-account',name='Test',**fields)
+            self.otp()
+        self.as_user(self.owner)
+        with self.app.app_context():
+            checks=rows('SELECT * FROM verification_requests')
+            post(self.buyer,20000,'Reward','test-commission')
+            db().commit()
+        for v in checks:
+            self.send('/admin/verification',id=v['id'],reference='Test only',action='Verified')
+            if v['kind']=='UPI':dest=v['id']
+        self.as_user(self.buyer)
+        self.send('/withdraw',400,amount='250',destination=dest)
+        self.send('/withdraw',amount='110',destination=dest)
+        self.otp()
+        with self.app.app_context():
+            self.assertEqual(summary(self.buyer)['eligible'],9000)
+            wid=val('SELECT id FROM withdrawals')
+        self.send('/cancel/'+wid)
+        self.send('/cancel/'+wid,400)
+        with self.app.app_context():self.assertEqual(summary(self.buyer)['balance'],20000)
+    def test_sale_rules(self):
+        self.as_user(self.buyer)
+        with self.app.app_context():
+            from models import save_setting
+            for k,v in [('cashback','200'),('promotion','100'),('bonus','300'),('threshold','100')]:save_setting(k,v)
+            seller=val('SELECT code FROM users WHERE id=?',self.staff)
+            db().commit()
+        self.amount,self.status=22700,'captured'
+        with patch('services.payments.api',self.remote):
+            self.send('/cart/GR001',quantity=2)
+            self.send('/cart',checkout='1',quote='22700',address='123 Test Street',method='Razorpay',seller=seller)
+            with self.app.app_context():tid=val('SELECT id FROM payment_transactions')
+            self.capture(tid)
+            with self.app.app_context():
+                self.assertEqual(val('SELECT count(*) FROM commissions'),4)
+                self.assertEqual(val('SELECT sum(amount) FROM commissions WHERE uid=?',self.staff),1424)
+                self.assertEqual(val('SELECT sum(amount) FROM commissions WHERE uid=?',self.buyer),534)
+                self.assertEqual(val('SELECT count(*) FROM commissions WHERE uid=?',self.sponsor),0)
+    def test_protected_checkout(self):
+        import re
+        self.app.config['WTF_CSRF_ENABLED']=True
+        def submit(page,url=None,**fields):
+            html=self.get(page).data
+            token=re.search(b'name="csrf_token" value="([^"]+)"',html).group(1).decode()
+            self.send(url or page,csrf_token=token,**fields)
+        submit('/register',name='New grower',email='grower@example.org',mobile='9123456789',password=self.pw,confirm=self.pw,terms='1')
+        submit('/verify',otp=self.app.extensions['code'])
+        submit('/login',identity='grower@example.org',password=self.pw)
+        submit('/products','/cart/GR001',quantity=1)
+        submit('/cart',checkout='1',address='123 Test Garden Street',quote='13800',method='Reserve')
+        fresh=create_app(dict(DATABASE=self.app.config['DATABASE'],TESTING=True))
+        with fresh.app_context():
+            self.assertEqual(val('SELECT count(*) FROM orders'),1)
+            self.assertEqual(val('SELECT count(*) FROM wallet_ledger'),0)
+    def test_csrf(self):
+        self.app.config['WTF_CSRF_ENABLED']=True
+        self.send('/login',400,identity='bad',password='bad')

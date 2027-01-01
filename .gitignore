@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+*.key
+.venv/
+venv/
+__pycache__/
+*.pyc
+instance/
+*.db*
+*.dump
+.pytest_cache/
+*.log
+*.zip

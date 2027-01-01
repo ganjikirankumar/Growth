@@ -1,0 +1,21 @@
+const $=s=>document.querySelector(s),all=s=>[...document.querySelectorAll(s)];
+const theme=()=>document.documentElement.classList.toggle("dark",localStorage.theme==="dark");
+theme();
+$("[data-theme]").onclick=()=>{localStorage.theme=localStorage.theme==="dark"?"light":"dark";theme()};
+all("[data-toggle]").forEach(b=>b.onclick=()=>{let e=document.getElementById(b.dataset.toggle);if(e.id==="search"){e.hidden=!e.hidden;if(!e.hidden)e.querySelector("input").focus()}else e.classList.toggle("open")});
+all("[data-eye]").forEach(b=>b.onclick=()=>{let e=b.previousElementSibling;e.type=e.type==="password"?"text":"password"});
+let index=0,slides=all(".slide"),dots=all("[data-slide]");
+function slide(i){index=(i+slides.length)%slides.length;slides.forEach((s,j)=>{s.hidden=j!==index;dots[j].classList.toggle("current",j===index)})}
+dots.forEach((b,i)=>b.onclick=()=>slide(i));
+all("[data-step]").forEach(b=>b.onclick=()=>slide(index+Number(b.dataset.step)));
+all("[data-photo]").forEach(b=>b.onclick=()=>$(".mainimg").src=b.dataset.photo);
+all("[data-back]").forEach(b=>b.onclick=()=>history.length>1?history.back():location.assign("/"));
+all("[data-copy]").forEach(b=>b.onclick=async()=>{try{await navigator.clipboard.writeText(b.dataset.copy);b.textContent="Copied"}catch{prompt("Copy link",b.dataset.copy)}});
+all("[data-filter]").forEach(f=>f.oninput=()=>all("[data-record]").forEach(el=>el.hidden=!el.textContent.toLowerCase().includes(f.value.toLowerCase())));
+all("form").forEach(f=>f.addEventListener("submit",e=>{if(f.dataset.busy){e.preventDefault();return}if(f.method==="post"){f.dataset.busy="1";if(e.submitter)e.submitter.textContent="Working…"}}));
+window.addEventListener("pageshow",e=>{if(e.persisted)location.reload()});
+if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js");
+window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();let b=$("[data-install]");b.hidden=false;b.onclick=async()=>{await e.prompt();b.hidden=true}});
+if($("[data-dashboard]"))setInterval(()=>{if(!document.hidden)location.reload()},60000);
+if($("#gateway"))$("#gateway").onclick=()=>{let b=$("#gateway");new Razorpay({key:b.dataset.key,order_id:b.dataset.order,name:"Growth · Test",handler(r){let f=$("#proof");f.elements.payment.value=r.razorpay_payment_id;f.elements.signature.value=r.razorpay_signature;f.submit()}}).open()};
+if(window.Chart)all("[data-chart]").forEach(c=>{let rows=JSON.parse(c.dataset.chart);new Chart(c,{type:"bar",data:{labels:rows.map(r=>r.day),datasets:[{label:c.dataset.title,backgroundColor:"#21865d",data:rows.map(r=>r.members??r.revenue/100)}]}})});

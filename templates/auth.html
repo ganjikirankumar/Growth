@@ -1,0 +1,8 @@
+{% extends 'base.html' %}{% block body %}<form class="panel narrow stack" method="post">{{token()}}<h2>{{dict(login='Welcome back',register='Join Growth',forgot='Reset password',verify='Verify your code')[mode]}}</h2>
+{% if mode=='register' %}{{input('name','Full name')}}{{input('mobile','Mobile number','tel')}}{% endif %}
+{% if mode in ['register','forgot'] %}{{input('email','Email address','email')}}{% endif %}
+{% if mode=='login' %}{{input('identity','Email, mobile number or member ID')}}{% endif %}
+{% if mode=='verify' %}<p>{{'Read the code in your local server window.' if local else 'Check your email for a six-digit code. It expires in ten minutes.'}}</p>{{input('otp','One-time code')}}{% endif %}
+{% if mode in ['login','register'] or purpose=='reset' %}{{input('password','Password' if mode=='login' else 'Password · 12+ characters','password')}}{% if mode!='login' %}{{input('confirm','Confirm password','password')}}{% endif %}{% endif %}
+{% if mode=='register' %}{{input('ref','Sponsor code (optional)','text',request.args.get('ref',''),false)}}<label><input type="checkbox" name="terms" required> I accept the <a href="/info/Terms">terms</a> and <a href="/info/Privacy">privacy policy</a>.</label>{% elif mode=='login' %}<div class="row split"><label><input type="checkbox" name="remember"> Remember me</label><a href="/forgot">Forgot password?</a></div>{% endif %}
+<button>{{dict(login='Log in',register='Send verification code',forgot='Send recovery code',verify='Confirm')[mode]}} {{icon('ArrowRight')}}</button><a href="{{'/register' if mode=='login' else '/login'}}">{{'Create an account' if mode=='login' else 'Back to login'}}</a></form>{% endblock %}

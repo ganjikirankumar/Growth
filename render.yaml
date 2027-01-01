@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: growth
+    runtime: python
+    region: singapore
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: alembic upgrade head && gunicorn --bind 0.0.0.0:$PORT --workers 2 --threads 3 --timeout 90 app:app
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.12
+      - key: GROWTH_ENV
+        value: production
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DATA_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: PUBLIC_URL
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: SMTP_FROM
+        sync: false
