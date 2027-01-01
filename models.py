@@ -42,7 +42,7 @@ def lock():
 def insert(table,**fields):
     run("INSERT INTO "+table+" ("+",".join(fields)+") VALUES ("+",".join('?' for _ in fields)+")",*fields.values())
 def init_schema():
-    sql=(ROOT/'migrations/schema.sql').read_text()+'\n'+(ROOT/'migrations/upgrade.sql').read_text()+'\n'+(ROOT/'migrations/mobile.sql').read_text()
+    sql=(ROOT/'migrations/schema.sql').read_text()+'\n'+(ROOT/'migrations/upgrade.sql').read_text()+'\n'+(ROOT/'migrations/mobile.sql').read_text()+'\n'+(ROOT/'migrations/guide.sql').read_text()
     if pg():
         db().execute(sql.replace('VIEW IF NOT EXISTS','OR REPLACE VIEW'))
         db().execute((ROOT/'migrations/postgres.sql').read_text())

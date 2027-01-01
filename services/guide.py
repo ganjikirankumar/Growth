@@ -1,5 +1,5 @@
 from pathlib import Path
-import hashlib,io
+import hashlib,io,os,base64
 from flask import send_file
 from models import app,ROOT,abort,insert,new,now,one,run,val,require
 
@@ -10,7 +10,10 @@ DIGEST='6c2e254c78bb57f7a6e3ebcfbb1c2b0697435a0e7d807341428312f56a6b8e6a'
 REFUND='Refunds are available for duplicate payments, failed delivery or defective files. Open a support ticket with your order ID. Applicable consumer rights are unaffected.'
 
 def guide_bytes():
-    if not app.config["LIVE"] and not app.testing:return None
+    if not app.config["LIVE"] and not app.testing and not app.config['PRODUCTION']:return None
+    try:data=base64.b64decode(os.getenv('GUIDE_PDF_BASE64',''),validate=True)
+    except ValueError:return None
+    if hashlib.sha256(data).hexdigest()==DIGEST:return data
     for path in (Path('/etc/secrets/growth-guide.pdf'),ROOT/'instance'/'growth-guide.pdf'):
         try:data=path.read_bytes()
         except OSError:continue
@@ -29,6 +32,9 @@ def stage_guide():
     return True
 
 def entitled(user):
+    from services.hosted import owned
+    if owned(user):return True
+    if not app.testing and not app.config['LIVE']:return False
     return bool(val("""SELECT count(*) FROM orders o
         JOIN order_items i ON i.order_id=o.id
         JOIN payment_transactions t ON t.order_id=o.id AND t.uid=o.uid

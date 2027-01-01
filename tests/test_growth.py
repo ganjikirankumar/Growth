@@ -393,6 +393,42 @@ class GrowthTests(unittest.TestCase):
         for _ in range(2):
             response=self.c.post('/api/verify-payment',json=dict(data,razorpay_signature=sig))
             self.assertTrue(response.json['success'])
+    @patch.dict(os.environ,GUIDE_MERCHANT_ID='merchant',GUIDE_SALES='enabled',GUIDE_PAGE_ID='pl_test',GUIDE_WEBHOOK_SECRET='x'*48)
+    @patch('services.hosted.guide_bytes',return_value=b'pdf')
+    @patch('services.guide.guide_bytes',return_value=b'pdf')
+    def test_hosted_sale(self,*mocks):
+        self.as_user(self.buyer)
+        self.assertIn(b'Continue to checkout',self.get('/guide').data)
+        url='/downloads/gardening-guide'
+        self.get(url,404)
+        for _ in range(2):self.send('/guide/order',200)
+        with self.app.app_context():
+            self.assertEqual(val('SELECT count(*) FROM guide_orders'),1)
+            ref=val('SELECT ref FROM guide_orders')
+        def hook(payload,refund=False,valid=True):
+            body=json.dumps(dict(account_id='merchant',event='refund.processed' if refund else 'payment.captured',payload={'refund' if refund else 'payment':dict(entity=payload)})).encode()
+            sig=hmac.digest(b'x'*48,body,'sha256').hex() if valid else '0'*64
+            response=self.c.post('/webhook/guide',data=body,content_type='application/json',headers={'X-Razorpay-Signature':sig})
+            self.assertEqual(response.status_code,204 if valid else 403)
+        payment=dict(id='pay_one',amount=19900,currency='INR',notes={'growth_order_reference':ref},captured=True,status='captured')
+        hook(payment,valid=False)
+        hook(dict(payment,id='pay_wrong',amount=1))
+        hook(dict(payment,id='pay_unknown',notes={}))
+        self.get(url,404)
+        for _ in range(2):hook(payment)
+        self.assertEqual(self.get(url).data,b'pdf')
+        self.assertIn(url.encode(),self.get('/dashboard').data)
+        self.as_user(self.sponsor)
+        self.get(url,404)
+        self.as_user(self.buyer)
+        refund=dict(id='rfnd_one',payment_id='pay_one',status='processed',amount=19900,currency='INR')
+        hook(refund,True)
+        hook(payment)
+        self.get(url,404)
+        with self.app.app_context():
+            self.assertEqual(val('SELECT count(*) FROM wallet_ledger'),0)
+            self.assertEqual(val('SELECT count(*) FROM commissions'),0)
+            self.assertEqual(val('SELECT state FROM guide_orders'),'refunded')
     def test_public_guide_preview(self):
         for path in ('/guide','/products'):
             page=self.get(path).data

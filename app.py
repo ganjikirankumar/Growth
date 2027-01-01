@@ -8,6 +8,7 @@ from routes.shop import shop
 from routes.member import member
 from routes.admin import admin
 from services.payments import payments
+from services.hosted import hosted,page as guide_page
 from services import payouts,simulation
 from routes.plans import plans
 from routes.settlements import reports
@@ -16,9 +17,9 @@ def create_app(overrides=None):
     site=Flask(__name__)
     site.config.from_object(Config)
     if overrides:site.config.update(overrides)
-    for blueprint in (auth,mobile_auth,shop,member,admin,payments,plans,reports):site.register_blueprint(blueprint)
+    for blueprint in (auth,mobile_auth,shop,member,admin,hosted,payments,plans,reports):site.register_blueprint(blueprint)
     site.jinja_env.filters['money']=money
-    site.jinja_env.globals.update(auto_payout=payouts.automatic,wallet_enabled=wallet_enabled,gateway=gateway,payouts_enabled=payouts.enabled)
+    site.jinja_env.globals.update(guide_page=guide_page,auto_payout=payouts.automatic,wallet_enabled=wallet_enabled,gateway=gateway,payouts_enabled=payouts.enabled)
     if site.config['LIVE']:
         if not (site.config['PRODUCTION'] and site.config['RZ_ID'].startswith('rzp_live_') and site.config['RZ_SECRET'] and site.config['RZ_HOOK'] and os.getenv('GROWTH_MERCHANT_APPROVED')=='yes' and os.getenv('RESEND_API_KEY') and os.getenv('SMTP_FROM')):
             raise RuntimeError('Live checkout requires merchant approval, production settings, email and live payment credentials.')
@@ -47,7 +48,7 @@ def create_app(overrides=None):
         if request.endpoint in ('payments.create_order','payments.verify_payment') and not g.user:
             return {'error':'Please sign in again.'},401
         if g.user:g.count=val("SELECT sum(quantity) FROM cart_items WHERE uid=?",uid())
-        if g.cfg.get('maintenance')=='on' and not (g.user and g.user['role']=='owner') and request.endpoint not in ('auth.login','auth.verify','auth.logout','payments.hook','payments.payout_hook'):
+        if g.cfg.get('maintenance')=='on' and not (g.user and g.user['role']=='owner') and request.endpoint not in ('auth.login','auth.verify','auth.logout','hosted.receive','payments.hook','payments.payout_hook'):
             return 'Growth is under maintenance. Please return later.',503
     csrf.init_app(site)
     @site.before_request

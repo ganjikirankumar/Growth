@@ -1,0 +1,10 @@
+{% extends 'base.html' %}{% block body %}
+<section class="panel stack">
+<h2>Growth Digital Gardening Guide</h2>
+<p>One English PDF, 10 pages. One-time payment of <strong>&#8377;199</strong> through Razorpay. No shipping fee.</p>
+<p>Check that the Growth Order Reference below appears on Razorpay. Keep it unchanged so we can match the payment to your account.</p>
+<code style="overflow-wrap:anywhere">{{reference}}</code><button type="button" data-copy="{{reference}}">Copy reference</button>
+<a class="btn" href="{{url}}" rel="noreferrer">Pay &#8377;199 on Razorpay</a>
+<p>Already paid? Do not pay again. Check your dashboard for the PDF. If it is missing after five minutes, contact support with this reference and your payment ID.</p>
+<a href="/dashboard">Open dashboard</a><a href="/info/Contact">Contact support</a>
+</section>{% endblock %}
