@@ -17,5 +17,48 @@ window.addEventListener("pageshow",e=>{if(e.persisted)location.reload()});
 if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js");
 window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();let b=$("[data-install]");b.hidden=false;b.onclick=async()=>{await e.prompt();b.hidden=true}});
 if($("[data-dashboard]"))setInterval(()=>{if(!document.hidden)location.reload()},60000);
-if($("#gateway"))$("#gateway").onclick=()=>{let b=$("#gateway");new Razorpay({key:b.dataset.key,order_id:b.dataset.order,name:"Growth",handler(r){let f=$("#proof");f.elements.payment.value=r.razorpay_payment_id;f.elements.signature.value=r.razorpay_signature;f.submit()}}).open()};
+if($("#gateway")){
+  const button=$("#gateway"), message=$("#checkout-message"), proof=$("#proof");
+  async function send(path,fields){
+    const res=await fetch("/api/"+path,{method:"POST",credentials:"same-origin",
+      headers:{"Content-Type":"application/json","X-CSRFToken":proof.elements.csrf_token.value},
+      body:JSON.stringify({transaction_id:button.dataset.tid,...fields})});
+    const data=await res.json().catch(()=>({error:"Refresh the page and sign in again."}));
+    if(!res.ok||data.error)throw new Error(data.error||"Checkout unavailable.");
+    return data;
+  }
+  button.onclick=async()=>{
+    if(button.disabled)return;
+    button.disabled=true;
+    let verifying=false,failed=false;
+    message.textContent="Preparing checkout…";
+    try{
+      if(!window.Razorpay)throw new Error("Checkout could not load. Check your connection and refresh.");
+      const order=await send("create-order",{amount:Number(button.dataset.amount),currency:"INR"});
+      proof.elements.check.hidden=false;
+      const modal=new Razorpay({key:button.dataset.key,name:"Growth",order_id:order.order_id,
+        amount:order.amount,currency:order.currency,
+        modal:{ondismiss(){
+          if(verifying)return;
+          if(!failed)message.textContent="Checkout closed. You can reopen this order.";
+          button.disabled=false;
+        }},
+        async handler({razorpay_order_id,razorpay_payment_id,razorpay_signature}){
+          verifying=true;
+          message.textContent="Confirming payment…";
+          try{
+            const result=await send("verify-payment",{razorpay_order_id,razorpay_payment_id,razorpay_signature});
+            if(!result.success)throw new Error("Payment unconfirmed.");
+            location.reload();
+          }catch(err){message.textContent=err.message+" Check payment status before trying again."}
+        }});
+      modal.on("payment.failed",event=>{
+        failed=true;
+        message.textContent=event.error?.description||"Payment failed. Please check the payment status.";
+      });
+      message.textContent="";
+      modal.open();
+    }catch(err){message.textContent=err.message;button.disabled=false}
+  };
+}
 if(window.Chart)all("[data-chart]").forEach(c=>{let rows=JSON.parse(c.dataset.chart);new Chart(c,{type:"bar",data:{labels:rows.map(r=>r.day),datasets:[{label:c.dataset.title,backgroundColor:"#21865d",data:rows.map(r=>r.members??r.revenue/100)}]}})});

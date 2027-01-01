@@ -121,7 +121,7 @@ def save_setting(name,value):
     run('INSERT INTO website_settings(name,value) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value',name,value)
 def gateway():
     prefix='rzp_live_' if app.config['LIVE'] else 'rzp_test_'
-    return bool(app.config['RZ_ID'].startswith(prefix) and app.config['RZ_SECRET'] and app.config['RZ_HOOK'] and g.cfg.get('gateway','on')=='on')
+    return bool(app.config['RZ_ID'].startswith(prefix) and app.config['RZ_SECRET'] and (not app.config['LIVE'] or app.config['RZ_HOOK']) and g.cfg.get('gateway','on')=='on')
 def go(path,msg):
     flash(msg)
     return redirect(path)

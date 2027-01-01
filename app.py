@@ -36,6 +36,8 @@ def create_app(overrides=None):
             if not g.user or time.time()-session.get('since',0)>(1209600 if session.permanent and g.user['role']=='member' else 7200):
                 session.clear()
                 g.user=None
+        if request.endpoint in ('payments.create_order','payments.verify_payment') and not g.user:
+            return {'error':'Please sign in again.'},401
         if g.user:g.count=val("SELECT sum(quantity) FROM cart_items WHERE uid=?",uid())
         if request.method=='POST' and request.endpoint in ['auth.login','auth.register','auth.forgot','auth.verify']:
             if val("SELECT count(*) FROM login_history WHERE source=? AND created>? AND event='Attempt'",request.remote_addr,now(600))>=30:abort(429)

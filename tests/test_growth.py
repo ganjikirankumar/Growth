@@ -122,7 +122,7 @@ class GrowthTests(unittest.TestCase):
         self.send('/admin/orders',400,id=oid,action='Refunded')
         with self.app.app_context():self.assertEqual(summary(self.buyer)['balance'],14000)
     def remote(self,path,data=None):
-        if path=='orders':return dict(id='order_test',currency='INR',amount=data['amount'])
+        if path=='orders':return dict(id='order_test',currency='INR',amount=data['amount'],receipt=data['receipt'])
         if path=='orders/order_test':return dict(status='paid',currency='INR',amount_paid=self.amount)
         if path=='payments/pay_test':return dict(id='pay_test',order_id='order_test',status=self.status,captured=True,amount=self.amount,currency='INR',amount_refunded=self.amount if self.status=='refunded' else 0)
         if path=='payments/pay_test/refunds':return dict(items=[dict(status='processed',amount=self.amount,payment_id='pay_test',id='refund_test')])
@@ -132,9 +132,15 @@ class GrowthTests(unittest.TestCase):
         raise AssertionError(path)
     def capture(self,tid):
         sig=hmac.digest(b'test-only',b'order_test|pay_test','sha256').hex()
-        self.send('/pay/'+tid,400,payment='pay_test',signature='bad')
-        self.send('/pay/'+tid,payment='pay_test',signature=sig)
-        self.send('/pay/'+tid,payment='pay_test',signature=sig)
+        res=self.c.post('/api/create-order',json={'transaction_id':tid,'amount':self.amount})
+        self.assertEqual(res.json,dict(order_id='order_test',amount=self.amount,currency='INR'))
+        data=dict(transaction_id=tid,razorpay_order_id='order_test',razorpay_payment_id='pay_test')
+        for invalid in [{},data,dict(data,razorpay_signature='0'*64),dict(data,razorpay_order_id='order_other',razorpay_signature=sig)]:
+            self.assertEqual(self.c.post('/api/verify-payment',json=invalid).status_code,400)
+        with self.app.app_context():self.assertEqual(val('SELECT status FROM payment_transactions'),'Pending')
+        for _ in range(2):
+            response=self.c.post('/api/verify-payment',json=dict(data,razorpay_signature=sig))
+            self.assertTrue(response.json['success'])
     def test_payment_and_refund(self):
         self.amount,self.status=22700,'captured'
         with patch('services.payments.api',self.remote):
@@ -159,6 +165,8 @@ class GrowthTests(unittest.TestCase):
         self.as_user(self.buyer)
         with patch('services.payments.api',self.remote):
             self.send('/deposit',amount='120')
+            with self.app.app_context():tid=val('SELECT id FROM payment_transactions')
+            self.assertEqual(self.c.post('/api/create-order',json=dict(transaction_id=tid)).status_code,200)
             data=json.dumps({'event':'payment.captured','payload':{'payment':{'entity':self.remote('payments/pay_test')}}}).encode()
             url='/webhook/razorpay'
             self.assertEqual(self.c.post(url,data=data).status_code,403)
@@ -264,6 +272,44 @@ class GrowthTests(unittest.TestCase):
             with self.app.app_context():
                 self.assertEqual(val('SELECT status FROM withdrawals'),'Reversed')
                 self.assertEqual(summary(self.buyer)['balance'],15000)
+    def test_checkout_api(self):
+        from services.payments import GatewayError
+        import re
+        path='/api/create-order'
+        self.assertEqual(self.c.post(path,json={}).status_code,401)
+        self.checkout('Razorpay')
+        with self.app.app_context():tid=val('SELECT id FROM payment_transactions')
+        data=dict(transaction_id=tid,amount=22700,currency='INR')
+        for amount in [0,99,True,100,22700.0,'22700']:
+            self.assertEqual(self.c.post(path,json=dict(data,amount=amount)).status_code,400)
+        for code in (401,500):
+            with patch('services.payments.api',side_effect=GatewayError(code)):
+                self.assertEqual(self.c.post(path,json=data).status_code,code)
+        self.as_user(self.sponsor)
+        self.assertEqual(self.c.post(path,json=data).status_code,400)
+        self.as_user(self.buyer)
+        self.app.config.update(WTF_CSRF_ENABLED=True,RZ_HOOK='')
+        page=self.get('/pay/'+tid).data
+        self.assertNotIn(b'test-only',page)
+        self.assertIn(b'checkout.razorpay.com/v1/checkout.js',page)
+        token=re.search(b'name="csrf_token" value="([^"]+)"',page).group(1).decode()
+        self.assertEqual(self.c.post(path,json=data).status_code,400)
+        with patch('services.payments.api',side_effect=self.remote) as remote:
+            for _ in range(2):
+                self.assertEqual(self.c.post(path,json=data,headers={'X-CSRFToken':token}).status_code,200)
+            remote.assert_called_once_with('orders',dict(amount=22700,currency='INR',receipt=tid))
+    def test_uncaptured_payment(self):
+        self.amount,self.status=22700,'authorized'
+        self.checkout('Razorpay')
+        with self.app.app_context():tid=val('SELECT id FROM payment_transactions')
+        with patch('services.payments.api',self.remote):
+            self.c.post('/api/create-order',json=dict(transaction_id=tid))
+            sig=hmac.digest(b'test-only',b'order_test|pay_test','sha256').hex()
+            payload=dict(razorpay_order_id='order_test',razorpay_payment_id='pay_test',razorpay_signature=sig)
+            self.assertEqual(self.c.post('/api/verify-payment',json=payload).status_code,400)
+        with self.app.app_context():
+            self.assertEqual(val('SELECT status FROM orders'),'Pending')
+            self.assertEqual(val('SELECT count(*) FROM commissions'),0)
     def test_csrf(self):
         self.app.config['WTF_CSRF_ENABLED']=True
         self.send('/login',400,identity='bad',password='bad')

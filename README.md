@@ -31,6 +31,14 @@ For email, set RESEND_API_KEY and SMTP_FROM to use an approved Resend sender ove
 
 The default sandbox accepts only Razorpay **test** keys. Set RAZORPAY_KEY_ID beginning with rzp_test_, RAZORPAY_KEY_SECRET, and an independent RAZORPAY_WEBHOOK_SECRET on the server. Subscribe the test endpoint at /webhook/razorpay on the HTTPS site to payment.captured, payment.failed and refund.processed. Configure automatic capture. Payment methods are supplied by the provider. Check the account's available methods in test checkout. Reconcile from Administration → Payments. Verify test capture, repeated delivery, full refund and failed payments with the merchant account before relying on the integration. Test deposits are limited to ₹100–₹50,000. An owner can request a full order refund below ₹10,000. Larger cases require external review and reconciliation. Partial refunds are not automated. No live key is supplied. The optional RazorpayX adapter verifies externally authorized payouts.
 
+## Standard Checkout
+
+In test mode set RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in the ignored .env file or your host's environment settings. Signed webhooks require a separate RAZORPAY_WEBHOOK_SECRET. If absent, callbacks and manual status checks still work in test mode. Live mode always requires the webhook secret.
+
+Start the server, register or sign in and add a product, enter a delivery address and choose Razorpay test checkout. Select Continue, then Open test checkout. Choose a test payment method in the provider's modal. Check My orders after a successful capture. Close the modal and reopen it to test retry handling. If the connection drops, use Check payment status before retrying.
+
+POST /api/create-order takes JSON with transaction_id from the signed-in member's pending payment. Optional amount in paise and currency must match the stored amount and INR. It returns order_id, amount and currency. POST /api/verify-payment takes razorpay_order_id, razorpay_payment_id and razorpay_signature. Both routes require a session and X-CSRFToken. The backend verifies the signature against the stored provider order and checks captured payment and paid order status before fulfillment. Never put the secret in a template, browser script or Git.
+
 ## Cloud setup
 
 1. Use a new private GitHub repository named Growth. If it does not exist, **Publish.cmd** creates it with Git for Windows and the GitHub CLI. Check the CLI account before running. If it already exists, use the normal Git add, commit and push workflow on its default branch. Do not put any credentials, customer uploads, databases or backups into Git.

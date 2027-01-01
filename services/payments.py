@@ -1,25 +1,89 @@
 from flask import Blueprint
 from urllib.request import Request,urlopen
+from urllib.error import HTTPError
 import hmac
 from models import *
 
 payments=Blueprint('payments',__name__)
+class GatewayError(Problem):
+    def __init__(self,status=500):
+        self.status=status
+        super().__init__('Gateway authentication failed.' if status==401 else 'Gateway unavailable. Check payment status before retrying.')
+
 def api(path,data=None):
     require(gateway(),'Payment gateway is not configured.')
+    if path=='orders':
+        try:
+            import razorpay
+            client=razorpay.Client(auth=(app.config['RZ_ID'],app.config['RZ_SECRET']))
+            def check_auth(response,*args,**kwargs):
+                if response.status_code==401:response.raise_for_status()
+            client.session.hooks['response'].append(check_auth)
+            return client.order.create(data=data,timeout=12)
+        except Exception as exc:
+            code=getattr(getattr(exc,'response',None),'status_code',None)
+            denied=code==401 or 'authentication' in str(exc).lower() or 'invalid api key' in str(exc).lower()
+            raise GatewayError(401 if denied else 500) from None
     auth=base64.b64encode((app.config['RZ_ID']+':'+app.config['RZ_SECRET']).encode()).decode()
     req=Request('https://api.razorpay.com/v1/'+path,data=json.dumps(data).encode() if data else None,headers={'Authorization':'Basic '+auth,'Content-Type':'application/json'})
     if path.endswith('/refund') and data:
         req.add_header('X-Refund-Idempotency',data['receipt'])
     try:
         with urlopen(req,timeout=10) as r:return json.load(r)
-    except Exception:raise Problem('Gateway unavailable. Check payment history before trying again.')
+    except HTTPError as exc:raise GatewayError(401 if exc.code==401 else 500) from None
+    except Exception:raise GatewayError() from None
 def start(amount,order=None):
     require(order or not app.config['LIVE'],'Wallet deposits are disabled in live mode.')
     tid=new('T')
-    remote=api('orders',dict(amount=amount,currency='INR',receipt=tid))
-    require(remote['amount']==amount and remote['currency']=='INR','Gateway order mismatch.')
-    insert('payment_transactions',id=tid,uid=uid(),order_id=order,gateway=remote['id'],amount=amount,status='Pending',created=now())
+    require(gateway() and amount>=100,'Checkout is unavailable or below ₹1.')
+    insert('payment_transactions',id=tid,uid=uid(),order_id=order,gateway=None,amount=amount,status='Pending',created=now())
     return redirect('/pay/'+tid)
+def json_fields(*names):
+    data=request.get_json(silent=True)
+    require(isinstance(data,dict) and all(isinstance(data.get(k),str) and 0<len(data[k])<=100 for k in names),'Missing or invalid checkout fields.')
+    return data
+
+@payments.errorhandler(Problem)
+def checkout_error(exc):
+    if request.path.startswith('/api/'):
+        return {'error':str(exc)},getattr(exc,'status',400)
+    if request.endpoint in ('payments.hook','payments.payout_hook'):return 'Rejected',400
+    return render_template('message.html',title='Payment unavailable',message=str(exc)),400
+
+@payments.post('/api/create-order')
+@allowed()
+def create_order():
+    data=json_fields('transaction_id')
+    t=one('SELECT * FROM payment_transactions WHERE id=? AND uid=?'+lock(),data['transaction_id'],uid())
+    require(t and t['status'] in ('Pending','Failed'),'Payment is not pending.')
+    amount=t['amount']
+    supplied=data.get('amount',amount)
+    require(type(supplied) is int and amount>=100 and supplied==amount and data.get('currency','INR')=='INR','Amount must match the INR checkout and be at least 100 paise.')
+    if not gateway():raise GatewayError()
+    if not t['gateway']:
+        remote=api('orders',dict(amount=amount,currency='INR',receipt=t['id']))
+        if not (isinstance(remote,dict) and remote.get('amount')==amount and remote.get('currency')=='INR'
+                and remote.get('receipt')==t['id'] and re.fullmatch(r'order_[A-Za-z0-9]+',str(remote.get('id','')))):
+            raise GatewayError()
+        t['gateway']=remote['id']
+        run('UPDATE payment_transactions SET gateway=? WHERE id=?',t['gateway'],t['id'])
+    return {'order_id':t['gateway'],'amount':amount,'currency':'INR'}
+
+@payments.post('/api/verify-payment')
+@allowed()
+def verify_payment():
+    data=json_fields('razorpay_order_id','razorpay_payment_id','razorpay_signature')
+    t=one('SELECT * FROM payment_transactions WHERE gateway=? AND uid=?'+lock(),data['razorpay_order_id'],uid())
+    require(t and data.get('transaction_id',t['id'])==t['id'],'Unknown payment order.')
+    pid=data['razorpay_payment_id']
+    signature=data['razorpay_signature']
+    require(re.fullmatch(r'pay_[a-zA-Z0-9]+',pid) and re.fullmatch('[0-9a-f]{64}',signature)
+            and valid(app.config['RZ_SECRET'],(t['gateway']+'|'+pid).encode(),signature),'Invalid payment signature.')
+    sync(t['id'],pid)
+    status=val('SELECT status FROM payment_transactions WHERE id=?',t['id'])
+    if status!='Successful':return {'error':'Payment was not captured.'},400
+    return {'success':True,'status':status}
+
 def reward(oid):
     order=one('SELECT * FROM orders WHERE id=?'+lock(),oid)
     sponsor=val('SELECT sponsor FROM users WHERE id=?',order['uid'])
@@ -83,7 +147,7 @@ def sync(tid,pid):
     audit('Verified capture '+tid)
 def reconcile(tid):
     t=one('SELECT * FROM payment_transactions WHERE id=?',tid)
-    require(t,'Unknown transaction.')
+    require(t and t['gateway'],'Open checkout before checking payment status.')
     items=api('orders/'+t['gateway']+'/payments')['items']
     require(items,'No payment attempts found.')
     p=next((p for p in items if p['status'] in ('captured','refunded')),items[0])
@@ -96,11 +160,8 @@ def pay(tid):
     t=one('SELECT * FROM payment_transactions WHERE id=? AND uid=?',tid,uid())
     if not t:abort(404)
     if request.method=='POST':
-        if 'check' in request.form:reconcile(tid)
-        else:
-            pid=field('payment')
-            require(valid(app.config['RZ_SECRET'],(t['gateway']+'|'+pid).encode(),field('signature')),'Invalid signature.')
-            sync(tid,pid)
+        require('check' in request.form,'Use the payment verification endpoint.')
+        reconcile(tid)
         return redirect('/pay/'+tid)
     return render_template('pay.html',t=t,key=app.config['RZ_ID'])
 @payments.post('/webhook/razorpay')
