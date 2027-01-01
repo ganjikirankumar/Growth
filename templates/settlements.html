@@ -1,0 +1,10 @@
+{% extends 'base.html' %}{% block body %}
+<a href="/admin">Back to admin</a><h2>Merchant settlements</h2>
+<p>{{'Live' if config.LIVE else 'Sandbox'}} · Only matched Growth payments and refunds are included. Processed means sent by Razorpay. Confirm receipt with your bank using the UTR.</p>
+<div class="grid metrics">{% for label,value in [('Captured payments',gross.n),('Gross',gross.gross|money),('Gateway fees',totals.fees|money),('Reported tax',totals.taxes|money),('Full refunds',gross.refunded|money),('Recon refund deductions',totals.deductions|money),('Net processed',totals.net|money),('Processed batches',totals.batches),('Pending or unmatched payments',totals.pending)] %}<div class="metric"><small>{{label}}</small><b>{{value}}</b></div>{% endfor %}</div>
+{% if gateway() %}<form class="panel row buttons" method="post">{{token()}}{{input('day','Report date','date',request.args.day or today)}}{{input('offset','Skip rows','number',request.args.offset or 0)}}<button>Import {{'next ' if request.args.offset}}100 rows</button></form>{% endif %}
+<div class="row buttons"><a href="/admin/reconciliation">Export reconciliation report</a><a href="/admin/payments">All payments</a></div>
+<input data-filter placeholder="Find payment, order, settlement or UTR">
+{% for r in data %}<article class="panel" data-record><h3>{{r.kind|default('Payment',true)|title}} · {{r.state}}</h3>
+<p>{{r.payment}} · {{r.order_id or 'Recharge'}} · {{r.payment_status}} · Gross {{r.gross|money}}</p>
+{% if r.entity %}<p>{{r.entity}} · Fee {{r.fee|money}} · Tax {{r.tax|money}} · Net {{r.net|money}}</p><small>{{r.batch or 'Awaiting settlement'}} · {{(r.settled_at or '')[:16]}} · UTR {{r.utr or 'Unavailable'}}</small>{% endif %}</article>{% else %}{{empty('No captured transactions yet.')}}{% endfor %}{% endblock %}

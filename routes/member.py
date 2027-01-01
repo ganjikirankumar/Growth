@@ -5,7 +5,12 @@ from services.payments import start
 
 member=Blueprint('member',__name__)
 def totals(user):
+    from services.simulation import sweep,balances
+    if not app.config['LIVE'] and request.path in ('/dashboard','/wallet','/api/v1/me'):sweep(user)
     w=summary(user)
+    if not app.config['LIVE']:w.update(balances(user))
+    w['purchases']=val("SELECT sum(amount) FROM orders WHERE uid=? AND status IN ('Payment confirmed','Processing','Shipped','Delivered')",user)
+    w['outstanding']=val("SELECT sum(amount) FROM payment_transactions WHERE uid=? AND status='Pending'",user)
     w.update(one("""SELECT count(*) team,count(CASE WHEN status='active' THEN 1 END) active FROM users WHERE sponsor=?""",user))
     w['orders']=val('SELECT count(*) FROM orders WHERE uid=?',user)
     w['deposits']=val("SELECT sum(amount) FROM deposits WHERE uid=? AND status='Successful'",user)
@@ -44,7 +49,7 @@ def page(section):
             session.clear()
             return go('/login','Password changed. Sign in again.')
         elif section=='deposit':
-            require(not app.config['LIVE'],'Live wallet top-ups are unavailable.')
+            require(wallet_enabled(),'Live wallet top-ups are unavailable.')
             return start(number('amount',10000,5000000,100))
         elif section=='verify-account':
             kind=field('kind')
@@ -86,7 +91,7 @@ def page(section):
         data['notes']=rows('SELECT * FROM notifications WHERE uid=? OR uid IS NULL ORDER BY created DESC'+(' LIMIT 3' if section=='dashboard' else ''),uid())
     if section in ('profile','verify-account','withdraw'):
         data['checks']=rows('SELECT id,label,status,kind,review FROM verification_requests WHERE uid=? ORDER BY created DESC',uid())
-    queries={'settings':"SELECT event,created FROM login_history WHERE uid=? ORDER BY created DESC LIMIT 30",'deposit':'SELECT * FROM deposits WHERE uid=? ORDER BY created DESC','withdraw':'SELECT * FROM withdrawals WHERE uid=? ORDER BY created DESC','support':'SELECT * FROM support_tickets WHERE uid=? ORDER BY created DESC','earnings':'SELECT * FROM commissions WHERE uid=? ORDER BY created DESC','team':"""SELECT u.id,u.status,u.created,coalesce(sum(CASE WHEN c.status<>'Reversed' THEN c.amount ELSE 0 END),0) rewards FROM users u LEFT JOIN orders o ON o.uid=u.id LEFT JOIN commissions c ON c.order_id=o.id AND c.uid=u.sponsor WHERE u.sponsor=? GROUP BY u.id,u.status,u.created ORDER BY u.created DESC"""}
+    queries={'settings':"SELECT event,created FROM login_history WHERE uid=? ORDER BY created DESC LIMIT 30",'deposit':'SELECT d.*,(SELECT id FROM wallet_ledger WHERE ref=d.id AND uid=d.uid) receipt FROM deposits d WHERE uid=? ORDER BY created DESC','withdraw':'SELECT w.*,d.reason FROM withdrawals w LEFT JOIN withdrawal_decisions d ON d.id=w.id WHERE uid=? ORDER BY w.created DESC','support':'SELECT * FROM support_tickets WHERE uid=? ORDER BY created DESC','earnings':'SELECT * FROM commissions WHERE uid=? ORDER BY created DESC','team':"""SELECT u.id,u.status,u.created,coalesce(sum(CASE WHEN c.status<>'Reversed' THEN c.amount ELSE 0 END),0) rewards FROM users u LEFT JOIN orders o ON o.uid=u.id LEFT JOIN commissions c ON c.order_id=o.id AND c.uid=u.sponsor WHERE u.sponsor=? GROUP BY u.id,u.status,u.created ORDER BY u.created DESC"""}
     if section in queries:data['records']=rows(queries[section],uid())
     return render_template('member.html',**data)
 def confirm(k,data):
@@ -99,6 +104,7 @@ def confirm(k,data):
     n,dest,fee=data
     require(val("SELECT count(*) FROM verification_requests WHERE kind='Identity' AND uid=? AND status='Verified'",uid()),'Identity review required.')
     require(one("SELECT id FROM verification_requests WHERE uid=? AND id=? AND kind<>'Identity' AND status='Verified'",uid(),dest),'Select a verified destination.')
+    one('SELECT id FROM users WHERE id=?'+lock(),uid())
     require(summary(uid())['eligible']>=n and not val("SELECT count(*) FROM withdrawals WHERE uid=? AND status IN ('Pending','Under review','Approved','Processing')",uid()),'Insufficient eligible earnings or another request is open.')
     wid=new('W')
     post(uid(),-n,'Hold',wid)

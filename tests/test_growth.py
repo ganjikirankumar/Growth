@@ -66,6 +66,141 @@ class GrowthTests(unittest.TestCase):
         self.send('/verify',otp=authenticator(key).generate(int(time.time())+30).decode(),password=self.pw+'2',confirm=self.pw+'2')
         self.send('/login',identity=mid,password=self.pw+'2')
         self.get('/dashboard')
+        self.send('/logout')
+        with self.app.app_context():
+            run("UPDATE users SET role='member' WHERE id=?",self.owner)
+            db().commit()
+        result=self.app.test_cli_runner().invoke(args=['sandbox-owner',mid])
+        self.assertEqual(result.exit_code,0,result.output)
+        self.send('/login',identity=mid,password=self.pw+'2')
+        self.get('/verify')
+        with patch('routes.auth.time.time',return_value=int(time.time())+90):
+            self.assertEqual(self.send('/verify',otp=authenticator(key).generate(int(time.time())).decode()).location,'/admin')
+            self.get('/admin')
+    def plan(self,distribution='Daily'):
+        self.as_user(self.owner)
+        self.get('/admin/plans')
+        fields=dict(action='save',name='Agriculture Growth',days='21',amount='1000',total='2500',cap='2',position='1',distribution=distribution)
+        self.send('/admin/plans',**fields)
+        with self.app.app_context():pid=val('SELECT id FROM plans ORDER BY created DESC LIMIT 1')
+        self.get('/admin/plans?edit='+pid)
+        self.send('/admin/plans',id=pid,action='Published')
+        self.as_user(self.buyer)
+        self.get('/plans')
+        with self.app.app_context():revision=val('SELECT revision FROM plans WHERE id=?',pid)
+        args=dict(id=pid,revision=revision,terms='on',nonce='A'*16)
+        self.send('/plans',**args)
+        self.send('/plans',**args)
+        self.get('/my-plans')
+        with self.app.app_context():
+            self.assertEqual(val('SELECT count(*) FROM activations WHERE plan=?',pid),1)
+            aid=val('SELECT id FROM activations WHERE plan=?',pid)
+        return pid,aid
+
+    def test_simulated_credits(self):
+        from datetime import datetime,timedelta
+        from services.simulation import sweep,balances
+        daily,a=self.plan()
+        end,b=self.plan('Completion')
+        self.get('/admin/plans',403)
+        self.send('/admin/activations',403,id=a,action='Approve')
+        self.as_user(self.owner)
+        self.get('/admin/activations')
+        for aid in (a,b):self.send('/admin/activations',id=aid,action='Approve')
+        self.send('/admin/activations',400,id=a,action='Approve')
+        self.send('/admin/plans',id=daily,action='Archived')
+        with self.app.app_context():
+            start=datetime.fromisoformat(val('SELECT max(started) FROM activations'))
+            run('UPDATE plans SET total=1')
+            for i in (10,10):sweep(clock=start+timedelta(days=i))
+            self.assertEqual(balances(self.buyer)['simulated'],119050)
+            for i in (21,40):sweep(clock=start+timedelta(days=i))
+            self.assertEqual(balances(self.buyer)['simulated'],500000)
+            self.assertEqual(val('SELECT amount FROM simulated_credits WHERE activation=? AND day=21',a),11900)
+            self.assertEqual(val('SELECT count(*) FROM simulated_credits'),22)
+            self.assertEqual(val("SELECT count(*) FROM activations WHERE status='Completed'"),2)
+            self.assertEqual(summary(self.buyer)['balance'],0)
+            db().commit()
+        self.as_user(self.buyer)
+        self.assertIn(b'119.05',self.get('/my-plans').data)
+        self.get('/wallet')
+
+    def test_plan_controls(self):
+        pid,aid=self.plan()
+        self.send('/my-plans',id=aid)
+        self.as_user(self.owner)
+        self.send('/admin/plans',id=pid,action='Duplicate')
+        with self.app.app_context():draft=val("SELECT id FROM plans WHERE status='Draft'")
+        self.send('/admin/plans',400,id=pid,action='Delete')
+        self.send('/admin/plans',id=draft,action='Delete')
+        self.send('/admin/plans',id=pid,action='Disabled')
+        self.as_user(self.buyer)
+        self.send('/plans',400,id=pid,terms='1',revision='old')
+        self.assertNotIn(b'Agriculture Growth',self.get('/plans').data)
+
+    def test_recon(self):
+        self.test_deposit_webhook()
+        self.get('/deposit')
+        self.get('/admin/settlements',403)
+        self.as_user(self.staff)
+        entry=dict(type='payment',entity_id='pay_test',amount=12000,credit=11700,debit=0,fee=300,tax=45,currency='INR',
+                   settled=True,settled_at=1781000000,settlement_id='setl_1',settlement_utr='UTR1')
+        with patch('services.payments.api',return_value=dict(items=[entry])):
+            for i in range(2):self.send('/admin/settlements',day='2026-06-09',offset=0)
+        self.assertIn(b'UTR1',self.get('/admin/settlements').data)
+        self.get('/admin/reconciliation?export=csv')
+        with self.app.app_context():
+            self.assertEqual(val('SELECT sum(net) FROM settlements'),11700)
+            self.assertEqual(summary(self.buyer)['purchase'],12000)
+
+    def test_decisions_and_expiry(self):
+        pid,aid=self.plan()
+        self.as_user(self.owner)
+        self.send('/admin/activations',400,id=aid,action='Reject')
+        self.send('/admin/activations',id=aid,action='Reject',reason='Check simulation')
+        self.as_user(self.buyer)
+        self.assertIn(b'Check simulation',self.get('/my-plans').data)
+        with self.app.app_context():rev=val('SELECT revision FROM plans WHERE id=?',pid)
+        self.send('/plans',id=pid,nonce='B'*16,terms='on',revision=rev)
+        with self.app.app_context():
+            run("UPDATE activations SET created='2020-01-01T00:00:00+05:30' WHERE status='Pending'")
+            db().commit()
+        self.assertIn(b'Expired',self.get('/my-plans').data)
+        with self.app.app_context():self.assertEqual(val("SELECT count(*) FROM activations WHERE status='Expired'"),1)
+
+    def test_live_plan_guard(self):
+        from models import save_setting
+        with self.app.app_context():
+            save_setting('environment','live')
+            db().commit()
+        self.app.config['LIVE']=True
+        self.as_user(self.owner)
+        for url in ['/plans','/my-plans','/admin/activations','/admin/plans']:self.get(url,404)
+        self.send('/deposit',400,amount=100)
+
+    def test_rejected_withdrawal(self):
+        from models import insert,now
+        with self.app.app_context():
+            post(self.buyer,12000,'Reward','sale')
+            post(self.buyer,-10000,'Hold','W2')
+            insert('verification_requests',id='V',uid=self.buyer,kind='UPI',status='Verified',created=now())
+            insert('withdrawals',id='W2',uid=self.buyer,destination='V',amount=10000,fee=0,status='Pending',created=now())
+            db().commit()
+        self.as_user(self.owner)
+        self.send('/admin/withdrawals',400,id='W2',action='Rejected')
+        self.send('/admin/withdrawals',id='W2',action='Rejected',reason='Invalid test details')
+        self.as_user(self.buyer)
+        self.assertIn(b'Invalid test details',self.get('/withdraw').data)
+        with self.app.app_context():self.assertEqual(summary(self.buyer)['eligible'],12000)
+
+    def test_reward_not_purchase(self):
+        with self.app.app_context():
+            post(self.buyer,20000,'Reward','only-reward')
+            db().commit()
+        self.as_user(self.buyer)
+        self.send('/cart/GR001',quantity=1)
+        self.send('/cart',400,checkout='1',quote='13800',method='Wallet',address='123 Test Street')
+
     def test_signup_recovery(self):
         with self.app.app_context():ref=val('select code from users where id=?',self.sponsor)
         data=dict(name='New',email='new@example.org',mobile='9123456784',terms='yes',password=self.pw,confirm=self.pw,ref=ref)
@@ -269,6 +404,31 @@ class GrowthTests(unittest.TestCase):
         self.app.config['RZ_ID']='rzp_live_fixture'
         self.as_user(self.buyer)
         self.send('/deposit',400,amount=100)
+    def test_queued_payout(self):
+        from services import payouts
+        from models import insert,now,seal
+        self.app.config.update(X_ID='rzp_test_fixture',X_SECRET='fixture',X_HOOK='key',X_ACCOUNT='fixture',AUTO_PAYOUT=True)
+        wid='W123456789ABCDEF0'
+        with self.app.app_context():
+            post(self.buyer,15000,'Reward','sample')
+            post(self.buyer,-11000,'Hold',wid)
+            insert('verification_requests',id='V1',uid=self.buyer,kind='UPI',label='UPI',status='Verified',payload=seal({'upi':'test@bank'}),created=now())
+            insert('withdrawals',id=wid,uid=self.buyer,destination='V1',amount=11000,fee=100,reviewer=self.staff,status='Under review',created=now())
+            db().commit()
+        self.as_user(self.owner)
+        calls=[]
+        def remote(path,body=None,key=None):
+            if path.startswith('fund_accounts/'):return dict(id='fa_test',vpa={'address':'test@bank'})
+            if body:calls.append((body['amount'],key))
+            return dict(id='pout_test',reference_id=wid,currency='INR',amount=10900,fund_account_id='fa_test',status='processed')
+        with patch('services.payouts.fetch',remote):
+            self.send('/admin/withdrawals',id=wid,action='Approved',fund='fa_test')
+            with self.app.app_context():
+                payouts.process()
+                payouts.process()
+                self.assertEqual(calls,[(10900,'growth-'+wid)])
+                self.assertEqual(val('SELECT status FROM withdrawals'),'Completed')
+
     def test_external_payout(self):
         from models import insert,now,seal
         self.app.config.update(X_ID='rzp_test_fixture',X_SECRET='private-test',X_HOOK='webhook-test')

@@ -55,7 +55,7 @@ def cart():
         method=field('method')
         require(method in ('Razorpay','Wallet','Reserve'),'Unknown payment method.')
         if app.config['LIVE']:
-            require(method=='Razorpay' and gateway(),'Only approved product checkout is available.')
+            require((method=='Razorpay' and gateway()) or (method=='Wallet' and wallet_enabled()),'Only approved product checkout is available.')
         oid=new('O')
         status='Pending'
         if method=='Wallet':
@@ -65,6 +65,7 @@ def cart():
         require(len(address)>=12,'Enter a full address.')
         insert('orders',id=oid,uid=uid(),amount=total,address=seal(address),delivery=fee,discount=discount,method=method,status=status,created=now())
         seller_code=field('seller',32,True).upper()
+        require(not seller_code or g.cfg.get('referrals')!='off','Referrals disabled.')
         seller=val("SELECT id FROM users WHERE code=? AND status='active'",seller_code) if seller_code else None
         require(not seller_code or (seller and seller!=uid()),'Check the seller code. Self-referrals are unavailable.')
         rates={k:int(g.cfg.get(k,0)) for k in ('cashback','promotion','bonus')}
@@ -76,6 +77,9 @@ def cart():
         run('DELETE FROM cart_items WHERE uid=?',uid())
         session.pop('coupon',None)
         notify(uid(),'Order '+oid+' · '+status)
+        if method=='Wallet':
+            from services.payments import reward
+            reward(oid)
         if method=='Razorpay':return start(total,oid)
         return go('/orders','Order saved · '+status)
     address=unseal(user['address']) if user['address'] else ''

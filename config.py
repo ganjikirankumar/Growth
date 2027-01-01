@@ -38,6 +38,8 @@ class Config:
     RZ_SECRET=os.getenv('RAZORPAY_KEY_SECRET','')
     RZ_HOOK=os.getenv('RAZORPAY_WEBHOOK_SECRET','')
     LIVE=os.getenv('GROWTH_PAYMENTS')=='live'
+    AUTO_PAYOUT=os.getenv('GROWTH_AUTO_PAYOUT')=='yes'
+    X_ACCOUNT=os.getenv('RAZORPAYX_ACCOUNT_NUMBER','')
     X_ID=os.getenv('RAZORPAYX_KEY_ID','')
     X_SECRET=os.getenv('RAZORPAYX_KEY_SECRET','')
     X_HOOK=os.getenv('RAZORPAYX_WEBHOOK_SECRET','')

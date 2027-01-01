@@ -42,7 +42,7 @@ def lock():
 def insert(table,**fields):
     run("INSERT INTO "+table+" ("+",".join(fields)+") VALUES ("+",".join('?' for _ in fields)+")",*fields.values())
 def init_schema():
-    sql=(ROOT/'migrations/schema.sql').read_text()
+    sql=(ROOT/'migrations/schema.sql').read_text()+'\n'+(ROOT/'migrations/upgrade.sql').read_text()
     if pg():
         db().execute(sql.replace('VIEW IF NOT EXISTS','OR REPLACE VIEW'))
         db().execute((ROOT/'migrations/postgres.sql').read_text())
@@ -100,7 +100,7 @@ def audit(action):
 def notify(uid,msg):
     if uid and os.getenv("RESEND_API_KEY") and not app.testing and not g.get('outbox'):
         address=val('SELECT email FROM users WHERE id=? AND notify=1',uid)
-        if address:g.outbox=[(address,'You have a new account update. Sign in to Growth to read your notifications.')]
+        if address and not address.endswith('@sandbox.invalid'):g.outbox=[(address,'You have a new account update. Sign in to Growth to read your notifications.')]
     insert('notifications',id=new(),uid=uid,message=msg,created=now())
 def upload(f,private=False):
     from PIL import Image, ImageOps
@@ -119,6 +119,8 @@ def settings():
     return {r['name']:r['value'] for r in rows('SELECT * FROM website_settings')}
 def save_setting(name,value):
     run('INSERT INTO website_settings(name,value) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value',name,value)
+def wallet_enabled():
+    return not app.config['LIVE'] or os.getenv('GROWTH_PURCHASE_WALLET_APPROVED')=='yes'
 def gateway():
     prefix='rzp_live_' if app.config['LIVE'] else 'rzp_test_'
     return bool(app.config['RZ_ID'].startswith(prefix) and app.config['RZ_SECRET'] and (not app.config['LIVE'] or app.config['RZ_HOOK']) and g.cfg.get('gateway','on')=='on')
@@ -134,10 +136,13 @@ def summary(user):
     coalesce(sum(CASE WHEN amount<0 THEN -amount ELSE 0 END),0) debits
     FROM wallet_ledger WHERE uid=?""",user)
     x['eligible']=max(0,min(x['balance'],x['earned']))
+    x['purchase']=max(0,x['balance']-max(0,x['earned']))
     return x
 def post(user,n,kind,ref):
     one('SELECT id FROM users WHERE id=?'+lock(),user)
-    if n<0 and kind!='Reversal':require(summary(user)['balance']>=-n,'Insufficient available balance.')
+    if kind=='Purchase':require(n<0 and summary(user)['purchase']>=-n,'Insufficient purchase balance.')
+    if kind=='Hold':require(n<0 and summary(user)['eligible']>=-n,'Insufficient eligible earnings.')
+    if n<0 and kind not in ('Reversal','Deposit refund'):require(summary(user)['balance']>=-n,'Insufficient available balance.')
     insert('wallet_ledger',id=new('L'),uid=user,amount=n,kind=kind,ref=ref,created=now())
     notify(user,kind+' · '+money(n)+' · '+ref)
 def products():

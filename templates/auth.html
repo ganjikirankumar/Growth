@@ -2,7 +2,7 @@
 {% if sandbox %}<p>Create a test account with a display name and an authenticator app. Use a new password. No email, phone or real money is needed.</p>{{input('name','Display name')}}{% elif mode=='register' %}{{input('name','Full name')}}{{input('mobile','Mobile number','tel')}}{% endif %}
 {% if mode=='forgot' and not config.LIVE %}<p>For a test account, enter your member ID and use your authenticator app.</p>{{input('email','Email or test member ID')}}{% elif mode in ['register','forgot'] and not sandbox %}{{input('email','Email address','email')}}{% endif %}
 {% if mode=='login' %}{{input('identity','Email, mobile number or member ID')}}{% endif %}
-{% if mode=='verify' and purpose in ['enroll','recover'] %}
+{% if mode=='verify' and purpose in ['enroll','recover','staffcode','operation'] %}
 {% if key %}<p>Scan this code in Google Authenticator or Microsoft Authenticator. Keep the entry for password recovery.</p>
 <img width="220" height="220" style="background:white;max-width:100%;margin:auto" alt="Growth authenticator setup" src="data:image/svg+xml;base64,{{qr}}">
 <details><summary>On the same phone? Enter a setup key</summary><p>Choose a time-based key in your app. Keep this key private.</p><code style="overflow-wrap:anywhere">{{key}}</code></details>{% endif %}

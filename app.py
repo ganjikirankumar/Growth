@@ -7,15 +7,17 @@ from routes.shop import shop
 from routes.member import member
 from routes.admin import admin
 from services.payments import payments
-from services import payouts
+from services import payouts,simulation
+from routes.plans import plans
+from routes.settlements import reports
 
 def create_app(overrides=None):
     site=Flask(__name__)
     site.config.from_object(Config)
     if overrides:site.config.update(overrides)
-    for blueprint in (auth,shop,member,admin,payments):site.register_blueprint(blueprint)
+    for blueprint in (auth,shop,member,admin,payments,plans,reports):site.register_blueprint(blueprint)
     site.jinja_env.filters['money']=money
-    site.jinja_env.globals.update(gateway=gateway,payouts_enabled=payouts.enabled)
+    site.jinja_env.globals.update(auto_payout=payouts.automatic,wallet_enabled=wallet_enabled,gateway=gateway,payouts_enabled=payouts.enabled)
     if site.config['LIVE']:
         if not (site.config['PRODUCTION'] and site.config['RZ_ID'].startswith('rzp_live_') and site.config['RZ_SECRET'] and site.config['RZ_HOOK'] and os.getenv('GROWTH_MERCHANT_APPROVED')=='yes' and os.getenv('RESEND_API_KEY') and os.getenv('SMTP_FROM')):
             raise RuntimeError('Live checkout requires merchant approval, production settings, email and live payment credentials.')
@@ -112,6 +114,18 @@ def create_app(overrides=None):
         if len(password)<14 or not re.fullmatch(r'[6-9]\d{9}',mobile) or not re.fullmatch(r'[^@\s,;<>]+@[\w.-]+\.[a-zA-Z]{2,}',email):raise click.ClickException('Check email, phone and password (14+ characters).')
         account('Growth Owner',email.lower(),mobile,generate_password_hash(password),role='owner')
         db().commit()
+    @site.cli.command('sandbox-owner')
+    @click.argument('member_id')
+    def sandbox_owner(member_id):
+        if site.config['LIVE'] or settings().get('environment')=='live':raise click.ClickException('Sandbox only.')
+        if pg():run('LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE')
+        if val("SELECT count(*) FROM users WHERE role='owner'"):raise click.ClickException('Owner exists.')
+        if not run("""UPDATE users SET role='owner',version=version+1 WHERE id=? AND status='active'
+            AND role='member' AND id IN (SELECT uid FROM sandbox_authenticators)""",member_id.upper()).rowcount:
+            raise click.ClickException('An enrolled sandbox member ID is required.')
+        audit('Initial sandbox owner '+member_id.upper())
+        db().commit()
+    simulation.install(site)
     return site
 app=create_app()
 if __name__=='__main__':

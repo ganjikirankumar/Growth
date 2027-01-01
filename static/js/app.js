@@ -4,6 +4,15 @@ theme();
 $("[data-theme]").onclick=()=>{localStorage.theme=localStorage.theme==="dark"?"light":"dark";theme()};
 all("[data-toggle]").forEach(b=>b.onclick=()=>{let e=document.getElementById(b.dataset.toggle);if(e.id==="search"){e.hidden=!e.hidden;if(!e.hidden)e.querySelector("input").focus()}else e.classList.toggle("open")});
 all("[data-eye]").forEach(b=>b.onclick=()=>{let e=b.previousElementSibling;e.type=e.type==="password"?"text":"password"});
+all("[data-amount]").forEach(b=>b.onclick=()=>b.form.elements.amount.value=b.dataset.amount);
+const statusFilter=$("[data-status]");
+if(statusFilter){
+ const search=$("[data-filter]");
+ const apply=()=>all("[data-status-value]").forEach(el=>el.hidden=!!((statusFilter.value&&el.dataset.statusValue!==statusFilter.value)||!el.textContent.toLowerCase().includes(search.value.toLowerCase())));
+ statusFilter.onchange=apply;
+ search.addEventListener("input",apply);
+ apply();
+}
 let index=0,slides=all(".slide"),dots=all("[data-slide]");
 function slide(i){index=(i+slides.length)%slides.length;slides.forEach((s,j)=>{s.hidden=j!==index;dots[j].classList.toggle("current",j===index)})}
 dots.forEach((b,i)=>b.onclick=()=>slide(i));
@@ -11,8 +20,8 @@ all("[data-step]").forEach(b=>b.onclick=()=>slide(index+Number(b.dataset.step)))
 all("[data-photo]").forEach(b=>b.onclick=()=>$(".mainimg").src=b.dataset.photo);
 all("[data-back]").forEach(b=>b.onclick=()=>history.length>1?history.back():location.assign("/"));
 all("[data-copy]").forEach(b=>b.onclick=async()=>{try{await navigator.clipboard.writeText(b.dataset.copy);b.textContent="Copied"}catch{prompt("Copy link",b.dataset.copy)}});
-all("[data-filter]").forEach(f=>f.oninput=()=>all("[data-record]").forEach(el=>el.hidden=!el.textContent.toLowerCase().includes(f.value.toLowerCase())));
-all("form").forEach(f=>f.addEventListener("submit",e=>{if(f.dataset.busy){e.preventDefault();return}if(f.method==="post"){f.dataset.busy="1";if(e.submitter)e.submitter.textContent="Working…"}}));
+if(!statusFilter)all("[data-filter]").forEach(f=>f.oninput=()=>all("[data-record]").forEach(el=>el.hidden=!el.textContent.toLowerCase().includes(f.value.toLowerCase())));
+all("form").forEach(f=>f.addEventListener("submit",e=>{if(f.hasAttribute("data-confirm")&&!confirm((e.submitter?.textContent.trim()||"Continue")+"?")){e.preventDefault();return}if(f.dataset.busy){e.preventDefault();return}if(f.method==="post"){f.dataset.busy="1";if(e.submitter)e.submitter.textContent="Working…"}}));
 window.addEventListener("pageshow",e=>{if(e.persisted)location.reload()});
 if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js");
 window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();let b=$("[data-install]");b.hidden=false;b.onclick=async()=>{await e.prompt();b.hidden=true}});

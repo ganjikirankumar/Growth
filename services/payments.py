@@ -33,7 +33,7 @@ def api(path,data=None):
     except HTTPError as exc:raise GatewayError(401 if exc.code==401 else 500) from None
     except Exception:raise GatewayError() from None
 def start(amount,order=None):
-    require(order or not app.config['LIVE'],'Wallet deposits are disabled in live mode.')
+    require(order or wallet_enabled(),'Wallet deposits are disabled in live mode.')
     tid=new('T')
     require(gateway() and amount>=100,'Checkout is unavailable or below ₹1.')
     insert('payment_transactions',id=tid,uid=uid(),order_id=order,gateway=None,amount=amount,status='Pending',created=now())
@@ -56,6 +56,7 @@ def create_order():
     data=json_fields('transaction_id')
     t=one('SELECT * FROM payment_transactions WHERE id=? AND uid=?'+lock(),data['transaction_id'],uid())
     require(t and t['status'] in ('Pending','Failed'),'Payment is not pending.')
+    require(t['order_id'] or wallet_enabled(),'Recharge unavailable.')
     amount=t['amount']
     supplied=data.get('amount',amount)
     require(type(supplied) is int and amount>=100 and supplied==amount and data.get('currency','INR')=='INR','Amount must match the INR checkout and be at least 100 paise.')
@@ -89,6 +90,13 @@ def reward(oid):
     sponsor=val('SELECT sponsor FROM users WHERE id=?',order['uid'])
     rule=one('SELECT * FROM commission_rules WHERE order_id=?',oid)
     seller=rule.get('seller') or sponsor
+    if g.cfg.get('referrals')=='off':seller=None
+    if seller and (seller==order['uid'] or val("SELECT sponsor FROM users WHERE id=?",seller)==order['uid']):
+        insert('referral_reviews',order_id=oid,reason='Self or reciprocal seller link blocked',created=now())
+        seller=None
+    if seller and val("""SELECT count(*) FROM login_history a JOIN login_history b ON a.source=b.source
+            WHERE a.uid=? AND b.uid=? AND a.event='Signed in' AND b.event='Signed in' AND a.created>? AND b.created>?""",seller,order['uid'],now(86400),now(86400)):
+        insert('referral_reviews',order_id=oid,reason='Buyer and referrer shared a recent network. Review before approval.',created=now())
     items=rows('SELECT * FROM order_items WHERE order_id=?',oid)
     subtotal=sum(i['price']*i['quantity'] for i in items)
     total=sum(i['price']*i['quantity']*i['rate'] for i in items)*(subtotal-order['discount'])//(10000*subtotal)

@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% macro terms(p) %}
+<div class="plan-cover"><img src="{{p.image}}" alt=""><small>SANDBOX · {{p.distribution|upper}}</small><h3>{{p.name}}</h3><strong>{{p.total|money}}</strong> projected over {{p.days}} days</div>
+<div class="plan-facts">
+<span>Simulation amount<b>{{p.amount|money}}</b></span><span>Projected change<b>{{(p.total-p.amount)|money}}</b></span>
+<span>Multiplier<b>{{(p.total/p.amount)|round(4)}}×</b></span><span>Activation limit<b>{{p.cap}}</b></span>
+{% if p.daily %}<span>Daily credit<b>{{p.daily|money}}</b></span><span>Final day<b>{{(p.total-p.daily*(p.days-1))|money}}</b></span>{% else %}<span>At completion<b>{{p.total|money}}</b></span>{% endif %}
+</div>
+{% endmacro %}
+{% block body %}
+<div class="row split"><h2>{{dict(list='Explore plans',mine='My plans',manage='Manage plans',review='Plan approvals')[mode]}}</h2>
+<div class="row buttons"><a href="/plans">Plans</a>{% if g.user %}<a href="/my-plans">My plans</a><a href="/wallet">Wallet</a>{% endif %}
+{% if g.user.role in ['owner','manager'] %}<a href="/admin">Admin</a><a href="/admin/activations">Approvals</a>{% endif %}{% if g.user.role=='owner' %}<a href="/admin/plans">Manage plans</a>{% endif %}</div></div>
+<p class="warn">Sandbox simulation only. No payment, cash value or guaranteed return. Credits cannot be spent or withdrawn. Credits accrue every 24 hours from approval. Unreviewed requests expire after seven days.</p>
+{% if mode=='manage' %}
+<details class="panel" {% if edit or not items %}open{% endif %}><summary>{{'Edit plan' if edit else 'Create a draft'}}</summary>
+<form method="post" enctype="multipart/form-data" class="stack">{{token()}}<input type="hidden" name="id" value="{{edit.id}}"><input type="hidden" name="revision" value="{{edit.revision}}">
+<div class="grid two">{{input('name','Plan name','text',edit.name)}}{{input('image','Cover image','file','',false)}}
+{{input('amount','Starting amount (₹)','text',edit.amount/100 if edit else 1000)}}{{input('total','Projected total (₹)','text',edit.total/100 if edit else 2500)}}
+{{input('days','Validity in days','number',edit.days or 21)}}{{select('distribution',['Daily','Completion'],edit.distribution)}}
+{{input('installment','Daily credit (₹) · blank for automatic','text',edit.daily/100 if edit and edit.daily and edit.days>1 else '',false)}}{{input('cap','Maximum activations per member','number',edit.cap or 5)}}{{input('position','Display order','number',edit.position or 0)}}</div>
+<small>Change, multiplier and installments are calculated from these amounts. Review the card before publishing.</small>
+<button name="action" value="save">{{'Save changes' if edit else 'Save draft'}}</button></form></details>
+{% endif %}
+{% if records is defined %}
+<div class="grid metrics">{% for label in ['Pending','Active','Completed','Cancelled','Rejected','Expired'] %}<div class="metric"><small>{{label}}</small><b>{{records|selectattr('status','equalto',label)|list|length}}</b></div>{% endfor %}
+<div class="metric"><small>Activated</small><b>{{records|selectattr('started')|list|length}}</b></div>
+<div class="metric"><small>Simulated credits</small><b>{{records|sum(attribute='credited')|money}}</b></div><div class="metric"><small>Remaining active</small><b>{{records|sum(attribute='remaining')|money}}</b></div></div>{% endif %}
+{% if mode in ['manage','review'] %}<div class="row"><input data-filter placeholder="Search by plan, member or status"><select data-status aria-label="Filter status"><option value="">All statuses</option>{% for v in (['Draft','Published','Disabled','Archived'] if mode=='manage' else ['Pending','Active','Completed','Rejected','Cancelled','Expired']) %}<option {% if request.args.status==v %}selected{% endif %}>{{v}}</option>{% endfor %}</select></div>{% endif %}
+<div class="plan-grid">
+{% for p in items %}<article class="panel stack plan" data-record data-status-value="{{p.status}}">{{terms(p)}}
+{% if mode=='manage' %}<b>{{p.status}} · Position {{p.position}}</b><small>{{p.id}} · {{p.participants}} requests · {{p.running}} active</small>
+<div class="row buttons"><a href="?edit={{p.id}}">Edit</a><a href="/admin/activations?plan={{p.id}}">History</a></div>
+<form class="row buttons" method="post" data-confirm>{{token()}}<input type="hidden" name="id" value="{{p.id}}">
+{% for act,label in [('Published','Publish'),('Disabled','Disable'),('Archived','Archive'),('Duplicate','Duplicate'),('Delete','Delete')] %}{% if act!=p.status and (act!='Delete' or (p.status=='Draft' and not p.participants)) %}<button name="action" value="{{act}}">{{label}}</button>{% endif %}{% endfor %}</form>
+{% elif not g.user %}<a class="btn" href="/login">Sign in to request</a>
+{% elif g.user.role=='member' %}<details><summary>Review simulation</summary><form method="post" class="stack" data-confirm>{{token()}}<input type="hidden" name="id" value="{{p.id}}"><input type="hidden" name="revision" value="{{p.revision}}"><input type="hidden" name="nonce" value="{{nonce}}"><label><input type="checkbox" required name="terms"> I agree to the simulation terms above. All credits are fictional.</label><button>Request activation</button></form></details>{% endif %}
+</article>{% else %}{% if items is defined %}{{empty('No plans published yet.' if mode=='list' else 'Create your first draft above.')}}{% endif %}{% endfor %}
+{% for a in records if not request.args.plan or a.plan==request.args.plan %}<article class="panel stack plan" data-record data-status-value="{{a.status}}">
+{{terms(a.p)}}<strong>{{a.status}}{% if a.started %} · Approved {{a.started[:10]}}{% endif %}</strong><small>{{a.id}} · {{a.uid}} · Requested {{a.created[:10]}}</small>
+{% if a.reason %}<p>{{a.reason}}</p>{% endif %}
+{% if a.started %}<span>{{a.processed}} / {{a.p.days}} days · {{a.p.days-a.processed if a.status=='Active' else 0}} remaining</span><progress max="{{a.p.days}}" value="{{a.processed}}"></progress>
+<small>Scheduled end {{a.ends[:16]}} IST</small><b>{{a.credited|money}} credited · {{a.remaining|money}} remaining</b>
+<details><summary>Credit history ({{a.credits|length}})</summary>{% for c in a.credits %}<div class="line">Day {{c.day}} · {{c.due[:10]}} · {{c.amount|money}}<small>{{c.id}} · Posted {{c.created[:16]}} IST</small></div>{% else %}{{empty('No credits due yet.')}}{% endfor %}</details>{% endif %}
+{% if a.status=='Pending' or (mode=='review' and a.status=='Active') %}<form method="post" class="stack" data-confirm>{{token()}}<input type="hidden" name="id" value="{{a.id}}">
+{% if mode=='review' %}{% if a.status=='Pending' %}<button name="action" value="Approve" formnovalidate>Approve</button>{% endif %}{{input('reason','Reason for rejection or cancellation')}}<button name="action" value="{{'Reject' if a.status=='Pending' else 'Cancel'}}">{{'Reject' if a.status=='Pending' else 'Cancel'}}</button>
+{% else %}<button>Cancel request</button>{% endif %}</form>{% endif %}
+</article>{% else %}{% if records is defined %}{{empty('No requests yet.')}}{% endif %}{% endfor %}</div>
+{% endblock %}

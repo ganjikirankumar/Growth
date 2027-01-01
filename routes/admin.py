@@ -7,7 +7,7 @@ from services import payments
 from services.payments import sync,reconcile,restore
 
 admin=Blueprint('admin',__name__)
-access={'finance':['payments','withdrawals','ledger','commissions','adjustments','refunds','sales'],'manager':['users','verification','referrals'],'support':['tickets','orders']}
+access={'finance':['recharges','reconciliation','referral_flags','payments','withdrawals','ledger','commissions','adjustments','refunds','sales'],'manager':['users','verification','referrals'],'support':['tickets','orders']}
 owner=['products','categories','coupons','banners','announcements','administrators','settings','audit']
 queries={
 'users':'SELECT id,name,email,mobile,role,status,sponsor,created FROM users',
@@ -15,6 +15,9 @@ queries={
 'categories':'SELECT name FROM product_categories',
 'orders':'SELECT * FROM orders',
 'payments':'SELECT * FROM payment_transactions',
+'recharges':'SELECT * FROM deposits',
+'reconciliation':'SELECT * FROM settlements',
+'referral_flags':'SELECT * FROM referral_reviews',
 'ledger':'SELECT * FROM wallet_ledger',
 'commissions':'SELECT * FROM commissions',
 'withdrawals':'SELECT * FROM withdrawals',
@@ -75,8 +78,15 @@ def act(tab):
     elif tab=='withdrawals':
         w=one('SELECT * FROM withdrawals WHERE id=?'+lock(),rid)
         require(w and uid()!=w['uid'] and action in {'Pending':['Under review','Rejected'],'Under review':['Approved','Rejected'],'Approved':['Rejected']}.get(w['status'],[]),'Invalid review.')
-        if action=='Approved':require(w['reviewer']!=uid() and summary(w['uid'])['balance']>=0,'Independent approval required.')
-        if w['status']=='Approved':require(not app.config['LIVE'],'Reconcile approved transfers with the provider.')
+        if action=='Approved':
+            from services import payouts
+            require(w['reviewer']!=uid() and summary(w['uid'])['balance']>=0,'Independent approval required.')
+            if payouts.automatic():payouts.queue(w,field('fund',64))
+        if w['status']=='Approved':require(not one('SELECT id FROM payout_jobs WHERE id=?',rid) and not app.config['LIVE'],'Reconcile approved transfers with the provider.')
+        if action=='Rejected':
+            reason=field('reason',250)
+            insert('withdrawal_decisions',id=rid,reason=reason,reviewer=uid(),created=now())
+            notify(w['uid'],'Withdrawal rejected. '+reason)
         if action=='Rejected':post(w['uid'],w['amount'],'Release','release-'+rid)
         run('UPDATE withdrawals SET status=?,reviewer=? WHERE id=?',action,uid(),rid)
         notify(w['uid'],rid+' · '+action)
@@ -84,6 +94,9 @@ def act(tab):
         c=one('SELECT * FROM commissions WHERE id=?',rid)
         require(c and action=='Approve' and c['uid']!=uid(),'Cannot approve.')
         require(val('SELECT status FROM orders WHERE id=?'+lock(),c['order_id'])=='Delivered','Delivery required.')
+        if one('SELECT * FROM referral_reviews WHERE order_id=?',c['order_id']):
+            require(request.form.get('checked'),'Check the referral flag before approval.')
+            run('UPDATE referral_reviews SET reviewer=? WHERE order_id=?',uid(),c['order_id'])
         require(run("UPDATE commissions SET status='Approved' WHERE id=? AND status='Pending'",rid).rowcount,'Already reviewed.')
         post(c['uid'],c['amount'],'Reward',rid)
     elif tab=='adjustments':
@@ -122,7 +135,7 @@ def act(tab):
     elif tab=='settings':
         if app.config['LIVE'] and (request.form.get('registration')=='on' or request.form.get('gateway')=='on'):
             require(all(request.form.get(k,'').strip() and request.form[k].strip()!=v for k,v in policies.items()) and field('email') and field('phone'),'Replace all draft policies and provide support contacts first.')
-        for k in [*policies,'brand','email','phone','whatsapp','registration','maintenance','gateway','colour']:
+        for k in [*policies,'brand','email','phone','whatsapp','registration','maintenance','gateway','referrals','colour']:
             v=field(k,3000,True)
             if k in ('phone','whatsapp') and v:require(v.isdigit(),'Use digits only.')
             if k=='colour':require(re.fullmatch('#[0-9a-fA-F]{6}',v),'Invalid colour.')
@@ -145,6 +158,13 @@ def stats():
     for label,date in [('Daily sales',now()[:10]),('Monthly sales',now()[:7])]:
         out[label]=money(val("SELECT sum(amount) FROM orders WHERE status IN ('Payment confirmed','Processing','Shipped','Delivered') AND created>=?",date))
     out['Large open requests']=val("SELECT count(*) FROM withdrawals WHERE amount>=1000000 AND status IN ('Pending','Under review','Approved')")
+    out['Verified payments']=val("SELECT count(*) FROM payment_transactions WHERE status='Successful'")
+    out['Net settlements']=money(val("SELECT sum(net) FROM settlements WHERE status='Processed'"))
+    if not app.config['LIVE']:
+        from services.simulation import sweep
+        sweep()
+        out['Active simulations']=val("SELECT count(*) FROM activations WHERE status='Active'")
+        out['Pending plans']=val("SELECT count(*) FROM activations WHERE status='Pending'")
     out['Negative wallets']=val('SELECT count(*) FROM wallets WHERE balance<0')
     return out
 @admin.route('/admin',defaults={'tab':'overview'})
@@ -166,6 +186,8 @@ def panel(tab):
     if tab in queries:
         records=rows(queries[tab]+(' ORDER BY created DESC' if tab not in ('categories','coupons','sales') else ''))
         for r in records:
+            if tab=='withdrawals':r['reason']=val('SELECT reason FROM withdrawal_decisions WHERE id=?',r['id']) or ''
+            if tab=='commissions':r['flag']=val('SELECT reason FROM referral_reviews WHERE order_id=?',r['order_id']) or ''
             if tab=='verification':
                 detail=unseal(val('SELECT payload FROM verification_requests WHERE id=?',r['id']))
                 r['applicant']=detail['name']

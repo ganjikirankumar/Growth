@@ -1,0 +1,16 @@
+.plan-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));align-items:start;gap:20px;margin:22px 0}
+.plan-grid .plan{margin:0;min-width:0;overflow-wrap:anywhere;transition:box-shadow .22s}
+.plan:hover{box-shadow:0 15px 34px #29498718}
+.plan-cover{background:linear-gradient(120deg,#104db4,#643da7 55%,#b42171);padding:22px;border-radius:18px;position:relative;isolation:isolate;overflow:hidden;color:white}
+.plan-cover img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.19;mix-blend-mode:luminosity;z-index:-1}
+.plan-cover small,.plan-cover h3,.plan-cover strong{color:white}
+.plan-cover small{letter-spacing:.14em;font-size:11px}
+.plan-cover h3{margin:24px 0 10px;font-size:23px}
+.plan-cover strong{display:block;font-size:28px}
+.plan-facts{display:grid;grid-template-columns:1fr 1fr;gap:12px;font-size:13px}
+.plan-facts b{display:block;font-size:17px;font-variant-numeric:tabular-nums}
+.plan progress{width:100%;accent-color:#5845ba}
+.plan .row,.buttons{flex-wrap:wrap}
+.plan summary,details.panel summary{cursor:pointer;font-weight:700;padding:10px 0}
+.plan[hidden]{display:none}
+@media(max-width:480px){.bottom a{font-size:10px}.plan-grid .plan{padding:14px}}
