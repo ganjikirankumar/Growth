@@ -4,6 +4,8 @@ CREATE TABLE IF NOT EXISTS users (
  role TEXT NOT NULL DEFAULT 'member' CHECK(role IN ('member','owner','finance','support','manager')),
  status TEXT NOT NULL DEFAULT 'active',version INTEGER NOT NULL DEFAULT 0,
  address TEXT DEFAULT '',avatar TEXT DEFAULT '',notify INTEGER DEFAULT 1, created TEXT NOT NULL, consent TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sandbox_authenticators (
+ uid TEXT PRIMARY KEY REFERENCES users(id),secret TEXT NOT NULL,last_step BIGINT NOT NULL);
 CREATE TABLE IF NOT EXISTS challenges(id TEXT PRIMARY KEY, email TEXT, purpose TEXT, digest TEXT, payload TEXT, expires BIGINT, attempts INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS login_history(id TEXT PRIMARY KEY,uid TEXT REFERENCES users(id),source TEXT, event TEXT,created TEXT);
 CREATE INDEX IF NOT EXISTS login_rate ON login_history(source,created);

@@ -39,6 +39,33 @@ class GrowthTests(unittest.TestCase):
         return r
     def otp(self,**kwargs):
         self.send('/verify',otp=self.app.extensions['code'],**kwargs)
+    @patch.dict(os.environ,{'RESEND_API_KEY':'','SMTP_HOST':''})
+    def test_hosted_sandbox(self):
+        from routes.auth import authenticator,time
+        import re
+        self.app.config.update(PRODUCTION=True,LIVE=False)
+        page=self.get('/register').data
+        self.assertIn(b'Set up authenticator',page)
+        self.assertNotIn(b'name="email"',page)
+        self.send('/register',name='Demo',terms='yes',password=self.pw,confirm=self.pw)
+        page=self.get('/verify').data
+        self.assertIn(b'data:image/svg+xml',page)
+        key=re.search(rb'>([A-Z2-7]{32})</code>',page)[1].decode()
+        self.send('/verify',otp='bad')
+        with self.app.app_context():
+            self.assertFalse(val('SELECT count(*) FROM sandbox_authenticators'))
+        self.send('/verify',otp=authenticator(key).generate(int(time.time())).decode())
+        self.get('/dashboard')
+        mid=self.get('/api/v1/me').json['id']
+        self.send('/logout')
+        self.send('/login',identity=mid,password=self.pw)
+        self.get('/dashboard')
+        self.send('/logout')
+        self.send('/forgot',email=mid)
+        self.get('/verify')
+        self.send('/verify',otp=authenticator(key).generate(int(time.time())+30).decode(),password=self.pw+'2',confirm=self.pw+'2')
+        self.send('/login',identity=mid,password=self.pw+'2')
+        self.get('/dashboard')
     def test_signup_recovery(self):
         with self.app.app_context():ref=val('select code from users where id=?',self.sponsor)
         data=dict(name='New',email='new@example.org',mobile='9123456784',terms='yes',password=self.pw,confirm=self.pw,ref=ref)

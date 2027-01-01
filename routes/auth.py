@@ -1,4 +1,6 @@
 import hmac,time,smtplib,ssl
+from cryptography.hazmat.primitives.twofactor.totp import TOTP
+from cryptography.hazmat.primitives.hashes import SHA1
 from email.message import EmailMessage
 from flask import Blueprint
 from werkzeug.security import generate_password_hash,check_password_hash
@@ -13,7 +15,8 @@ def challenge(email,purpose,payload):
     code=f"{secrets.randbelow(1000000):06d}"
     cid=new()
     insert('challenges',id=cid,email=email,purpose=purpose,digest=hmac.digest(app.secret_key.encode(),(cid+code).encode(),'sha256').hex(),payload=seal(payload),expires=int(time.time())+600)
-    if email:
+    if email and purpose not in ('enroll','recover'):
+        require(not email.endswith('@sandbox.invalid'),'This action requires an email-verified account.')
         if app.testing:app.extensions['code']=code
         elif os.getenv('RESEND_API_KEY'):
             from services.mail import send_email
@@ -51,28 +54,71 @@ def account(name,email,mobile,pw,sponsor=None,role='member'):
     notify(mid,'Welcome to Growth. Your member ID is '+mid)
     if sponsor:notify(sponsor,'A new member joined via your invitation.')
     return mid
+def sandbox_signup():
+    return app.config['PRODUCTION'] and not app.config['LIVE'] and not (os.getenv('RESEND_API_KEY') or os.getenv('SMTP_HOST'))
+
+def authenticator(key):
+    return TOTP(base64.b32decode(key),6,SHA1(),30)
+
+def sandbox_verify(c):
+    require(not app.config['LIVE'],'Test accounts are unavailable.')
+    data=unseal(c['payload'])
+    enroll=c['purpose']=='enroll'
+    if enroll:
+        require(sandbox_signup() and g.cfg.get('registration')!='off','Registration is closed.')
+        key=data['key']
+        if request.method=='GET':
+            from reportlab.graphics.barcode import createBarcodeDrawing
+            uri=authenticator(key).get_provisioning_uri(c['id'][:8],'Growth Sandbox')
+            svg=createBarcodeDrawing('QR',value=uri,width=220,height=220).asString('svg')
+            return render_template('auth.html',mode='verify',purpose='enroll',key=key,qr=base64.b64encode(svg.encode() if isinstance(svg,str) else svg).decode())
+    else:
+        if request.method=='GET':return render_template('auth.html',mode='verify',purpose='recover')
+        row=one("SELECT a.* FROM sandbox_authenticators a JOIN users u ON u.id=a.uid WHERE a.uid=? AND u.version=? AND u.role='member' AND u.status='active'"+lock(),data['id'],data['version'])
+        key=unseal(row['secret']) if row else None
+    code=field('otp',8).encode()
+    step=int(time.time())//30
+    match=next((s for s in (step,step-1,step+1) if key and hmac.compare_digest(authenticator(key).generate(s*30),code)),None)
+    if match is None or (not enroll and match<=row['last_step']):
+        run('UPDATE challenges SET attempts=attempts+1 WHERE id=?',c['id'])
+        return go('/verify','Invalid or used code. Enter a fresh code from your authenticator.')
+    run('DELETE FROM challenges WHERE id=?',c['id'])
+    if enroll:
+        mid=account(data['name'],c['email'],'test-'+c['id'],data['pw'],data['sponsor'])
+        insert('sandbox_authenticators',uid=mid,secret=seal(key),last_step=match)
+        run('UPDATE users SET notify=0 WHERE id=?',mid)
+        response=signed(one('SELECT * FROM users WHERE id=?',mid),False)
+        flash('Save your member ID '+mid+' for login and keep your authenticator for password recovery.')
+        return response
+    run('UPDATE sandbox_authenticators SET last_step=? WHERE uid=?',match,row['uid'])
+    run('UPDATE users SET password=?,version=version+1 WHERE id=?',password(),row['uid'])
+    session.clear()
+    return go('/login','Password updated. Sign in with your member ID.')
+
 @auth.route('/register',methods=['GET','POST'])
 def register():
-    if app.config['PRODUCTION'] and not (os.getenv('RESEND_API_KEY') or os.getenv('SMTP_HOST')):
+    if app.config['PRODUCTION'] and not sandbox_signup() and not (os.getenv('RESEND_API_KEY') or os.getenv('SMTP_HOST')):
         return render_template('message.html',title='Registration opens soon',message='Email verification is being configured. You can browse the catalogue in the meantime.')
     if g.cfg.get('registration')=='off':raise Problem('Registration is closed.')
     if request.method=='POST':
-        email=field('email').lower()
-        mobile=field('mobile')
-        require(re.fullmatch(r'[^@\s,;<>]+@[\w.-]+\.[a-z]{2,}',email) and re.fullmatch(r'[6-9]\d{9}',mobile),'Enter a valid email and Indian mobile number.')
         require(request.form.get('terms'),'Accept the terms to continue.')
-        require(not one('SELECT id FROM users WHERE mobile=? OR email=?',mobile,email),'Mobile number or email already registered.')
         ref=field('ref',30,True).upper()
         sponsor=val("SELECT id FROM users WHERE code=? AND status='active'",ref)
         require(not ref or sponsor,'Invalid sponsor code.')
+        if sandbox_signup():
+            return challenge(new().lower()+'@sandbox.invalid','enroll',dict(name=field('name',80),pw=password(),sponsor=sponsor or None,key=base64.b32encode(secrets.token_bytes(20)).decode()))
+        email=field('email').lower()
+        mobile=field('mobile')
+        require(re.fullmatch(r'[^@\s,;<>]+@[\w.-]+\.[a-z]{2,}',email) and re.fullmatch(r'[6-9]\d{9}',mobile),'Enter a valid email and Indian mobile number.')
+        require(not one('SELECT id FROM users WHERE mobile=? OR email=?',mobile,email),'Mobile number or email already registered.')
         return challenge(email,'register',[field('name',80),email,mobile,password(),sponsor or None])
-    return render_template('auth.html',mode='register')
+    return render_template('auth.html',mode='register',sandbox=sandbox_signup())
 @auth.route('/login',methods=['GET','POST'])
 def login():
     if request.method=='POST':
         key=field('identity')
         u=one('SELECT * FROM users WHERE id=? OR mobile=? OR email=?',key.upper(),key,key.lower())
-        if not u or u['status']!='active' or not check_password_hash(u['password'],field('password',128)):
+        if not u or (u['email'].endswith('@sandbox.invalid') and (app.config['LIVE'] or key.upper()!=u['id'])) or u['status']!='active' or not check_password_hash(u['password'],field('password',128)):
             history('Failed login',u.get('id'))
             return go('/login','Invalid sign-in details or inactive account.')
         remember=bool(request.form.get('remember'))
@@ -82,7 +128,10 @@ def login():
 @auth.route('/forgot',methods=['GET','POST'])
 def forgot():
     if request.method=='POST':
-        u=one("SELECT * FROM users WHERE email=? AND status='active'",field('email').lower())
+        identity=field('email').lower()
+        if not app.config['LIVE'] and '@' not in identity:
+            return challenge(identity,'recover',dict(id=identity.upper(),version=val('SELECT version FROM users WHERE id=?',identity.upper())))
+        u=one("SELECT * FROM users WHERE email=? AND status='active'",identity)
         return challenge(u.get('email',''),'reset',[u.get('id'),u.get('version')])
     return render_template('auth.html',mode='forgot')
 @auth.route('/verify',methods=['GET','POST'])
@@ -90,6 +139,7 @@ def verify():
     c=one('SELECT * FROM challenges WHERE id=?'+lock(),session.get('cid',''))
     require(c and c['expires']>time.time() and c['attempts']<5,'Code expired. Please start again.')
     k=c['purpose']
+    if k in ('enroll','recover'):return sandbox_verify(c)
     if request.method=='GET':return render_template('auth.html',mode='verify',purpose=k,local=not app.config['PRODUCTION'] and not os.getenv('SMTP_HOST') and not os.getenv('RESEND_API_KEY'))
     digest=hmac.digest(app.secret_key.encode(),(c['id']+field('otp',8)).encode(),'sha256').hex()
     if not hmac.compare_digest(c['digest'],digest):

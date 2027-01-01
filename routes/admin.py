@@ -59,7 +59,7 @@ def act(tab):
     elif tab=='users':
         require(action in ('active','suspended') and run("UPDATE users SET status=?,version=version+1 WHERE role='member' AND id=?",action,rid).rowcount,'Only member status can change.')
     elif tab=='administrators':
-        require(action in ('member','support','finance','manager') and run("UPDATE users SET role=?,version=version+1 WHERE id=? AND role<>'owner'",action,rid).rowcount,'Select an existing verified member.')
+        require(action in ('member','support','finance','manager') and run("UPDATE users SET role=?,version=version+1 WHERE id=? AND role<>'owner' AND NOT EXISTS (SELECT 1 FROM sandbox_authenticators WHERE uid=users.id)",action,rid).rowcount,'Select an existing verified member.')
         notify(rid,'Your account role changed to '+action)
     elif tab=='verification':
         v=one("SELECT * FROM verification_requests WHERE id=? AND status='Pending'"+lock(),rid)
