@@ -1,4 +1,4 @@
 {% extends 'base.html' %}{% block body %}<article class="panel stack narrow"><h2>Add {{amount|money}} purchase credit</h2><small>{{ref}}</small>
-<p>Credit becomes available after payment verification and owner approval. If already debited, check recharge history before retrying.</p>
+<p>Eligible payments are credited automatically after verification. If already debited, check recharge history before retrying.</p>
 <form id="store-checkout" method="post" action="/recharge/{{ref}}/check" data-order="{{order}}" data-amount="{{amount}}" data-key="{{key}}">{{token()}}<button type="button" id="store-pay">Pay {{amount|money}} on Razorpay</button><p role="status" id="store-message"></p></form>
 <a href="/recharge">Recharge history</a></article><script defer src="https://checkout.razorpay.com/v1/checkout.js"></script><script defer src="/static/js/store.js?v=2"></script>{% endblock %}

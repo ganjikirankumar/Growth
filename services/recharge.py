@@ -1,4 +1,4 @@
-"""Manual review for purchase-only store credit. Never touches the simulated ledger."""
+"""Automatic credit for purchase-only store credit. Never touches the simulated ledger."""
 import hmac
 from flask import Blueprint
 from werkzeug.security import check_password_hash
@@ -40,7 +40,10 @@ def handle(obj,status,payment,refunds):
             run('UPDATE purchase_recharges SET state=?,updated=? WHERE ref=?',state,now(),r['ref'])
         else:
             if obj.get('amount_refunded',0)>refunds:abort(409)
-            state=('Refunded' if refunds==r['amount'] else 'Partial refund') if refunds else 'Pending approval'
+            state=('Refunded' if refunds==r['amount'] else 'Partial refund') if refunds else 'Refund required'
+            if not refunds and status=='captured' and enabled() and one("SELECT id FROM users WHERE id=? AND status='active' AND role='member'"+lock(),r['uid']):
+                entry(r['uid'],r['ref'],r['amount'],'Approval')
+                state='Approved'
             run('UPDATE purchase_recharges SET payment=?,method=?,state=?,refunded=?,updated=? WHERE ref=?',
                 payment,obj.get('method','Razorpay'),state,refunds,now(),r['ref'])
             if refunds:run("UPDATE guide_events SET outcome='matched' WHERE payment=? AND kind='refund.processed'",payment)
@@ -98,7 +101,7 @@ def check(ref):
     for obj in items:
         require(obj.get('order_id')==order,'Incorrect order.')
         remote_event(obj)
-    return go('/recharge' if uid()==r['uid'] else '/admin/recharge-requests','Checked with Razorpay. Captured payments require owner approval.')
+    return go('/recharge' if uid()==r['uid'] else '/admin/recharge-requests','Checked with Razorpay. Eligible payments are credited automatically.')
 
 @recharge.post('/admin/recharge-requests/<ref>')
 @allowed('owner')
@@ -108,23 +111,12 @@ def decide(ref):
     require(check_password_hash(g.user['password'],request.form.get('password','')[:129]),'Check your owner password.')
     action=field('action')
     reason=field('reason',240,True)
-    if action=='approve':
-        require(enabled(),'Approval is paused.')
-        p=commerce.provider('payments/'+r['payment'])
-        require(p.get('order_id')==r['provider_order'] and p.get('id')==r['payment'] and p.get('currency')=='INR'
-            and p.get('amount')==r['amount'] and p.get('captured') is True and p.get('status')=='captured'
-            and p.get('amount_refunded')==0,'Capture could not be confirmed or a refund exists.')
-        require(not commerce.provider('payments/'+r['payment']+'/refunds')['items'],'Check refund records first.')
-        require(one("SELECT id FROM users WHERE id=? AND status='active'"+lock(),r['uid']),'Inactive member.')
-        entry(r['uid'],ref,r['amount'],'Approval')
-        state='Approved'
-    else:
-        require(action=='reject' and reason,'Enter a rejection reason.')
-        state='Refund required'
+    require(action=='reject' and reason,'Only refund flagging is available.')
+    state='Refund required'
     run('UPDATE purchase_recharges SET state=?,reason=?,reviewer=?,updated=? WHERE ref=?',state,reason,uid(),now(),ref)
     audit('Recharge '+ref+' '+state)
     notify(r['uid'],'Recharge '+ref+' · '+state+' '+reason)
-    return go('/admin/recharge-requests',state+'. '+('Issue the refund in Razorpay and check status.' if action=='reject' else 'Purchase credit posted.'))
+    return go('/admin/recharge-requests','Issue the refund in Razorpay and check status.')
 
 def spend(row):
     require(row['uid']==uid() and row['state']=='pending' and enabled() and balance()>=row['amount'],'Insufficient purchase credit or checkout unavailable.')

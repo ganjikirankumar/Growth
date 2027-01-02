@@ -13,7 +13,7 @@ class RechargeTests(unittest.TestCase):
     as_user=test_growth.GrowthTests.as_user
     event=test_growth.GrowthTests.event
     # Run the inherited suite under its normal settings separately.
-    def prepare(self,provider):
+    def prepare(self,provider,paused=False):
         self.app.config.update(PRODUCTION=True,RZ_ID='rzp_live_'+'fixture')
         self.as_user(self.buyer)
         self.get('/recharge')
@@ -28,14 +28,14 @@ class RechargeTests(unittest.TestCase):
         self.as_user(self.owner)
         self.send(self.path,400,password=self.pw,action='approve')
         self.event('payment.captured','pay_bad',100,order_id='order_credit',captured=True)
+        if paused:os.environ['GROWTH_PURCHASE_WALLET_APPROVED']='no'
         for _ in range(2):self.event('payment.captured','pay_ok',50000,order_id='order_credit',captured=True)
-        self.assertIn(b'Pending approval',self.get('/admin/recharge-requests').data)
-        with self.app.app_context():self.assertEqual(val('select count(*) from purchase_credit_entries'),0)
+        self.assertIn(b'Refund required' if paused else b'Approved',self.get('/admin/recharge-requests').data)
+        with self.app.app_context():self.assertEqual(val('select count(*) from purchase_credit_entries'),0 if paused else 1)
         provider.side_effect=lambda path:dict(items=[]) if path.endswith('/refunds') else dict(id='pay_ok',amount=50000,currency='INR',status='captured',captured=True,amount_refunded=0,order_id='order_credit')
     def test_approve_credit(self,provider):
         self.prepare(provider)
         self.send(self.path,400,password='bad',action='approve')
-        self.send(self.path,password=self.pw,action='approve')
         self.send(self.path,400,password=self.pw,action='approve')
         self.as_user(self.buyer)
         self.get('/wallet')
@@ -53,9 +53,8 @@ class RechargeTests(unittest.TestCase):
         self.send('/admin/refund-request/'+order,password=self.pw,reason='Returned')
         for _ in range(2):self.event('refund.processed','rfnd_credit',50000,payment_id='pay_ok')
         with self.app.app_context():self.assertEqual(val('select sum(amount) from purchase_credit_entries'),0)
-    def test_reject_credit(self,provider):
-        self.prepare(provider)
-        self.send(self.path,password=self.pw,action='reject',reason='Refund requested')
+    def test_paused_capture(self,provider):
+        self.prepare(provider,paused=True)
         self.send(self.path,400,password=self.pw,action='approve')
         self.assertIn(b'Refund required',self.get('/admin/recharge-requests').data)
         self.event('refund.processed','rfnd_credit',50000,payment_id='pay_ok')
