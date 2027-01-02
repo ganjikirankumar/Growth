@@ -19,6 +19,12 @@ def create_app(overrides=None):
     site=Flask(__name__)
     site.config.from_object(Config)
     if overrides:site.config.update(overrides)
+    site.config.setdefault('SHOW_PLANS',False)
+    @site.before_request
+    def hidden_plans():
+        if request.blueprint=='plans' and not site.config['SHOW_PLANS']:
+            if request.method!='GET':abort(404)
+            return redirect('/admin' if request.path.startswith('/admin/') else '/dashboard' if session.get('uid') else '/')
     for blueprint in (auth,mobile_auth,shop,member,admin,hosted,recharge,commerce,payments,plans,reports):site.register_blueprint(blueprint)
     site.jinja_env.filters['money']=money
     site.jinja_env.globals.update(recharge_enabled=recharge_enabled,purchase_credit=purchase_credit,live_listing=listing,public_store=public_store,guide_page=guide_page,auto_payout=payouts.automatic,wallet_enabled=wallet_enabled,gateway=gateway,payouts_enabled=payouts.enabled)

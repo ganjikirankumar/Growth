@@ -14,7 +14,7 @@ class GrowthTests(unittest.TestCase):
     def setUp(self):
         folder=tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.app=create_app(dict(TESTING=True,DATABASE=os.path.join(folder.name,'test.db'),SECRET_KEY='temp',WTF_CSRF_ENABLED=False,PRODUCTION=False,SESSION_COOKIE_SECURE=False,RZ_ID='rzp_test_fixture',RZ_SECRET='test-only',RZ_HOOK='fixture'))
+        self.app=create_app(dict(TESTING=True,SHOW_PLANS=True,DATABASE=os.path.join(folder.name,'test.db'),SECRET_KEY='temp',WTF_CSRF_ENABLED=False,PRODUCTION=False,SESSION_COOKIE_SECURE=False,RZ_ID='rzp_test_fixture',RZ_SECRET='test-only',RZ_HOOK='fixture'))
         self.c=self.app.test_client()
         with self.app.app_context():
             init_schema()
@@ -190,6 +190,18 @@ class GrowthTests(unittest.TestCase):
             self.assertFalse(val("SELECT count(*) FROM challenges WHERE id='first-owner'"))
         self.assertEqual(self.send('/login',identity=data['email'],password=self.pw).location,'/verify')
         self.assertIn(b'Authenticator code',self.get('/verify').data)
+
+    def test_hidden_plans(self):
+        self.app.config.update(SHOW_PLANS=False)
+        for user in [self.buyer,self.owner]:
+            self.as_user(user)
+            for url in ['/plans','/my-plans','/admin/plans','/admin/activations']:
+                self.get(url,302)
+                self.send(url,404)
+            for url in (['/admin'] if user==self.owner else ['/','/dashboard','/wallet']):
+                page=self.get(url).data
+                for label in (b'/my-plans',b'href="/plans',b'Simulated plan',b'Pending plans',b'/admin/plans',b'/admin/activations'):
+                    self.assertNotIn(label,page)
 
     def test_live_plan_guard(self):
         from models import save_setting

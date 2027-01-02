@@ -9,7 +9,7 @@ def totals(user):
     from services.simulation import sweep,balances
     if not app.config['LIVE'] and request.path in ('/dashboard','/wallet','/api/v1/me'):sweep(user)
     w=summary(user)
-    if not app.config['LIVE']:w.update(balances(user))
+    if app.config['SHOW_PLANS'] and not app.config['LIVE']:w.update(balances(user))
     w['purchases']=val("SELECT sum(amount) FROM orders WHERE uid=? AND status IN ('Payment confirmed','Processing','Shipped','Delivered')",user)
     w['outstanding']=val("SELECT sum(amount) FROM payment_transactions WHERE uid=? AND status='Pending'",user)
     w.update(one("""SELECT count(*) team,count(CASE WHEN status='active' THEN 1 END) active FROM users WHERE sponsor=?""",user))
@@ -94,7 +94,7 @@ def page(section):
         if session.get('new_key'):
             mid,key,expiry=unseal(session.pop('new_key'))
             if mid==uid() and expiry>time.time():data['private_key']=key
-        data['plans_list']=[] if app.config['LIVE'] else rows("SELECT id,name,image,amount,days FROM plans WHERE status='Published' ORDER BY position,name")
+        data['plans_list']=[] if not app.config['SHOW_PLANS'] or app.config['LIVE'] else rows("SELECT id,name,image,amount,days FROM plans WHERE status='Published' ORDER BY position,name")
         data['guide_price']=val("SELECT price FROM hosted_catalog WHERE product='GDG01'")
         data['latest']=rows('SELECT ref,title,state,amount FROM hosted_sales WHERE uid=? ORDER BY created DESC LIMIT 3',uid())
         data.update(items=[i for i in products() if i['id']!='GDG01'],banners=rows('SELECT * FROM banners ORDER BY created DESC LIMIT 5'))

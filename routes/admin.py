@@ -182,7 +182,7 @@ def stats():
     out['Large open requests']=val("SELECT count(*) FROM withdrawals WHERE amount>=1000000 AND status IN ('Pending','Under review','Approved')")
     out['Verified payments']=val("SELECT count(*) FROM payment_transactions WHERE status='Successful'")
     out['Net settlements']=money(val("SELECT sum(net) FROM settlements WHERE status='Processed'"))
-    if not app.config['LIVE']:
+    if app.config['SHOW_PLANS'] and not app.config['LIVE']:
         from services.simulation import sweep
         sweep()
         out['Active simulations']=val("SELECT count(*) FROM activations WHERE status='Active'")

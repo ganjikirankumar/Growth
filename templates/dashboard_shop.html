@@ -3,7 +3,7 @@
 @media(max-width:600px){.hub nav,.hub-items{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.hub-items article{padding:8px}.hub-items .btn{font-size:14px}}
 </style>
 <div class="hub">
-<nav aria-label="Quick actions"><a href="#shop">Shop products</a><a href="/purchases">Payments &amp; receipts</a>{% if not config.LIVE %}<a href="#sim">Plans · Simulation</a><a href="/my-plans">My plans</a>{% endif %}<a href="/wallet">Wallet</a><a href="/support">Support</a></nav>
+<nav aria-label="Quick actions"><a href="#shop">Shop products</a><a href="/purchases">Payments &amp; receipts</a>{% if config.SHOW_PLANS and not config.LIVE %}<a href="#sim">Plans · Simulation</a><a href="/my-plans">My plans</a>{% endif %}<a href="/wallet">Wallet</a><a href="/support">Support</a></nav>
 <section class="panel stack"><div class="row split"><h3>My purchases</h3><a class="textlink" href="/purchases">Orders &amp; downloads →</a></div>
 <small>{{real_totals.spent|money}} spent after refunds</small>
 {% for o in latest %}<a class="history-link" href="/purchases"><strong>{{o.title}}</strong><span>{{o.amount|money}} · {{o.state|title}}</span></a>{% endfor %}
@@ -14,6 +14,6 @@
 {% if guide_price %}<article><img src="/static/images/guide-cover.webp" alt="" style="object-fit:contain;background:#edf5ea"><small>Digital PDF</small><strong>Growth Digital Gardening Guide</strong><b>{{guide_price|money}}</b>{% if has_guide %}<a class="btn" href="/downloads/gardening-guide">Download PDF</a>{% else %}<a class="btn" href="/guide">{{'Buy guide' if guide_page() else 'View guide'}}</a>{% endif %}</article>{% endif %}
 {% for i in items %}{% set sale=live_listing(i.id) %}<article><img loading="lazy" src="{{i.image}}" alt=""><small>{{i.category}}</small><strong>{{i.name}}</strong><b>{{i.price|money}}</b>{% if sale.shipping %}<small>+ {{sale.shipping|money}} shipping</small>{% elif sale %}<small>{{'Digital download' if sale.asset else 'Shipping included'}}</small>{% else %}<small>{{'Out of stock' if not i.stock else 'Checkout closed'}}</small>{% endif %}<a class="btn" href="/products/{{i.id}}">{{'Buy · '+(sale.price|money) if sale else 'View details'}}</a></article>{% endfor %}
 </div></section>
-{% if not config.LIVE %}<section id="sim"><div class="row split"><h2>Simulated plans</h2><a class="textlink" href="/my-plans">My plans →</a></div><p>Practice only. No real payments or cash earnings.</p><div class="hub-items">
+{% if config.SHOW_PLANS and not config.LIVE %}<section id="sim"><div class="row split"><h2>Simulated plans</h2><a class="textlink" href="/my-plans">My plans →</a></div><p>Practice only. No real payments or cash earnings.</p><div class="hub-items">
 {% for p in plans_list %}<article><img loading="lazy" src="{{p.image}}" alt=""><strong>{{p.name}}</strong><small>{{p.days}} days · Simulation</small><b>{{p.amount|money}} simulated credits</b><a class="btn" href="/plans#plan-{{p.id}}">Review plan</a></article>{% else %}<p>No published plans yet.</p>{% endfor %}
 </div></section>{% endif %}</div>
