@@ -46,7 +46,7 @@ if($("#gateway")){
       const order=await send("create-order",{amount:Number(button.dataset.amount),currency:"INR"});
       proof.elements.check.hidden=false;
       const modal=new Razorpay({key:button.dataset.key,name:"Growth",order_id:order.order_id,
-        amount:order.amount,currency:order.currency,
+        amount:order.amount,currency:order.currency,...(button.dataset.recharge==="true"?{config:{display:{blocks:{upi:{name:"Pay via UPI",instruments:[{method:"upi"}]}},sequence:["block.upi"],hide:[{method:"upi",flows:["collect"]}],preferences:{show_default_blocks:true}}}}:{}),
         modal:{ondismiss(){
           if(verifying)return;
           if(!failed)message.textContent="Checkout closed. You can reopen this order.";
