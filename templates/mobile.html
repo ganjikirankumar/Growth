@@ -48,7 +48,7 @@
 {% else %}<p>For eligible accounts, requests stay open for 24 hours. Contact <a href="/info/Contact">Growth support</a> with this request ID for an identity check. Keep this browser and return here after approval. Never share your password or recovery key.</p><a class="btn" href="/forgot/request">Check status</a>{% endif %}
 {% elif mode=='key' %}{{identity()}}{{input('key','Private recovery key','password')}}{{new_passwords()}}<button>Reset password</button>
 {% elif mode=='financial' %}
-<p>Confirm your {{'withdrawal' if action=='withdrawal' else 'account verification request'}} within five minutes.</p>{{secret()}}{{input('key','Private recovery key','password')}}<button>Confirm request</button><a href="/dashboard">Cancel</a>
+<p>Confirm your {{'withdrawal' if action=='withdrawal' else 'account verification request'}} within five minutes.</p>{{secret()}}{% if action=='withdrawal' %}{{input('key','Private recovery key','password')}}{% endif %}<button>Confirm request</button><a href="/dashboard">Cancel</a>
 {% elif mode=='legacy' %}
 <p>Use the email on your existing account or the member ID linked to your authenticator.</p>{{input('email','Email or member ID')}}<button>Continue</button>
 {% endif %}

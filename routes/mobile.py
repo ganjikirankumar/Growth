@@ -123,10 +123,14 @@ def security_check():
     action,data=unseal(c['payload'])
     require(uid()==data[0] and g.user['version']==data[1],'Account changed. Sign in again.')
     if request.method=='GET':return render_template('mobile.html',mode='financial',action=action)
-    digest=val('SELECT recovery_digest FROM mobile_accounts WHERE uid=?',uid())
-    if not digest or not hmac.compare_digest(digest,fingerprint(field('key'))) or not check_password_hash(g.user['password'],request.form.get('password','')[:129]):
+    require(action in ('verification','withdrawal'),'Invalid confirmation.')
+    valid=check_password_hash(g.user['password'],request.form.get('password','')[:129])
+    if action=='withdrawal':
+        digest=val('SELECT recovery_digest FROM mobile_accounts WHERE uid=?',uid())
+        valid=valid and digest and hmac.compare_digest(digest,fingerprint(request.form.get('key','').strip()[:160]))
+    if not valid:
         run('UPDATE challenges SET attempts=attempts+1 WHERE id=?',c['id'])
-        return go('/security-check','Check your password and private recovery key.')
+        return go('/security-check','Check your password.' if action=='verification' else 'Check your password and private recovery key.')
     run('DELETE FROM challenges WHERE id=?',c['id'])
     session.pop('cid',None)
     from routes.member import confirm

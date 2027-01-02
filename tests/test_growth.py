@@ -312,12 +312,16 @@ class GrowthTests(unittest.TestCase):
         self.send('/register',username='Flower',mobile='9123456790',terms='on',password=self.pw,confirm=self.pw)
         key=re.search(rb'<code[^>]*>([^<]+)</code>',self.get('/dashboard').data)[1].decode()
         self.assertEqual(self.send('/verify-account',name='Test',kind='UPI',upi='test@bank').location,'/security-check')
-        self.get('/security-check')
-        self.send('/security-check',key='wrong',password=self.pw)
+        self.assertNotIn(b'name="key"',self.get('/security-check').data)
+        self.send('/security-check',password='wrong')
         with self.app.app_context():self.assertEqual(val('SELECT count(*) FROM verification_requests'),0)
-        self.send('/security-check',key=key,password=self.pw)
+        self.send('/security-check',password=self.pw)
         with self.app.app_context():self.assertEqual(val('SELECT count(*) FROM verification_requests'),1)
-        self.send('/security-check',400,key=key,password=self.pw)
+        self.send('/security-check',400,password=self.pw)
+        self.send('/verify-account',name='Test',kind='Bank',account='123456789',confirm='123456789',bank='Example',branch='City',ifsc='ABCD0123456')
+        self.assertNotIn(b'name="key"',self.get('/security-check').data)
+        self.send('/security-check',password=self.pw)
+        with self.app.app_context():self.assertEqual(val("SELECT count(*) FROM verification_requests WHERE kind='Bank' AND status='Pending'"),1)
 
     def test_routes(self):
         for u in ['','login','register','forgot','info/Terms','products','products/GR001','health','sw.js','static/manifest.webmanifest']:self.get('/'+u)
@@ -522,7 +526,7 @@ class GrowthTests(unittest.TestCase):
         self.as_user(self.buyer)
         for fields in [dict(kind='Identity',dob='1995-01-01',address='Test city',reference='TEST'),dict(kind='UPI',upi='sample@bank')]:
             self.send('/verify-account',name='Test',**fields)
-            self.otp()
+            self.send('/security-check',password=self.pw)
         self.as_user(self.owner)
         with self.app.app_context():
             checks=rows('SELECT * FROM verification_requests')

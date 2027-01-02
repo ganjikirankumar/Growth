@@ -10,7 +10,7 @@ auth=Blueprint('auth',__name__)
 def history(event,user=None):
     insert('login_history',id=new(),uid=user,source=request.remote_addr,event=event,created=now())
 def challenge(email,purpose,payload):
-    if email.endswith('@mobile.invalid') and purpose in ('withdrawal','verification'):
+    if (purpose=='verification' and g.user and g.user['role']=='member') or (purpose=='withdrawal' and email.endswith('@mobile.invalid')):
         cid=new()
         insert('challenges',id=cid,email=email,purpose='financial',digest='',payload=seal([purpose,payload]),expires=int(time.time())+300)
         session['cid']=cid
