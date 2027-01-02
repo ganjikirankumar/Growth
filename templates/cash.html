@@ -1,0 +1,37 @@
+{% extends 'base.html' %}{% block body %}
+{% if admin %}
+<h2>Manual withdrawals</h2><a href="/admin/withdrawals">Admin withdrawals</a>
+<p>Review each request before approving it. Check the verified destination, then pay outside Growth once. Record a reference only after your bank confirms success.</p>
+<details class="panel"><summary>Approve verified sale earnings ({{offers|length}})</summary>
+{% for o in offers %}<form method="post" class="stack" data-confirm>{{token()}}<input type="hidden" name="id" value="{{o.ref}}">
+<strong>{{o.title}} · {{o.amount|money}}</strong>{{o.ref}} · Sponsor {{o.sponsor}}
+{{input('member','Confirm sponsor ID')}}{{input('amount','Earned commission in INR')}}{{input('password','Owner password','password')}}
+<label><input type="checkbox" name="confirmed" value="yes" required> I verified the referral, applicable commission terms and return window. This amount is owed and funded.</label>
+<button name="action" value="award">Credit verified earnings</button></form>{% else %}<p>No eligible delivered referrals.</p>{% endfor %}</details>
+{% else %}
+<h2>Withdraw earnings</h2>
+<section class="panel stack"><small>Available to withdraw</small><h2>{{b.available|money}}</h2>
+<p>Reserved {{b.held|money}} · Paid {{b.paid|money}}</p>
+<p>Only verified sales earnings can be withdrawn. Recharge and practice balances are excluded. The owner pays manually after review.</p>
+{% if b.held %}<p>Your request is in review. Track it below.</p>
+{% elif b.available < (g.cfg.minimum or 100)|int * 100 %}<p>Minimum withdrawal {{((g.cfg.minimum or 100)|int * 100)|money}}. You need more verified earnings to request payment.</p>
+{% elif not identity or not destinations %}<a href="/verify-account">Verify identity and bank or UPI details</a>
+{% else %}<form method="post" class="stack">{{token()}}
+<label>Amount in INR<input name="amount" type="number" step="0.01" min="{{g.cfg.minimum or 100}}" max="{{[b.available/100,(g.cfg.maximum or 25000)|int]|min}}" required></label>
+<label>Verified destination<select name="destination">{% for d in destinations %}<option value="{{d.id}}">{{d.label}}</option>{% endfor %}</select></label>
+<button>Request manual payment</button></form>{% endif %}</section>
+{% endif %}
+<h3>Withdrawal history</h3>
+{% for r in items %}<article class="panel stack" style="overflow-wrap:anywhere">
+<strong>{{r.amount|money}} · {{r.status}}</strong><small>{{r.id}} · {{r.created[:16]}} IST</small>
+{% if r.reference %}Transfer reference {{r.reference}}{% endif %}{{r.reason or ''}}
+{% if admin %}{{r.name}} · {{r.uid}}
+{% if r.status=='Approved' and not r.details %}<a href="?details={{r.id}}">Review verified transfer details</a>{% endif %}
+{% if r.details %}{% for k,v in r.details.items() %}<div>{{k|title}} · {{v}}</div>{% endfor %}{% endif %}
+{% if r.status in ['Pending','Under review','Approved'] %}
+<form method="post" class="stack" data-confirm>{{token()}}<input type="hidden" name="id" value="{{r.id}}">{{input('password','Owner password','password')}}
+{% if r.status=='Pending' %}<button name="action" value="Under review">Start review</button>
+{% elif r.status=='Under review' %}<button name="action" value="Approved">Approve for manual payment</button>
+{% elif r.details %}<input name="reference" placeholder="Bank reference or UTR"><input name="net" placeholder="Amount paid in INR"><label><input type="checkbox" name="sent" value="yes"> My bank confirmed the transfer.</label><button name="action" value="Paid">Record completed transfer</button>{% endif %}
+<details><summary>Reject request</summary><input name="reason" placeholder="Reason for rejection"><label><input type="checkbox" name="unpaid" value="yes"> No payment was sent or is pending.</label><button name="action" value="Rejected">Reject and release funds</button></details></form>{% endif %}{% endif %}</article>
+{% else %}<p>No withdrawal requests yet.</p>{% endfor %}{% endblock %}

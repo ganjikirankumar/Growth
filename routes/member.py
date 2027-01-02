@@ -3,6 +3,7 @@ from flask import Blueprint,Response,jsonify,send_file
 from models import *
 from routes.auth import challenge,password,check_password_hash
 from services.payments import start
+from services import cash
 
 member=Blueprint('member',__name__)
 def totals(user):
@@ -36,9 +37,15 @@ def qr():
     from reportlab.graphics.barcode import createBarcodeDrawing
     svg=createBarcodeDrawing('QR',value=invite(),width=220,height=220).asString('svg')
     return Response(svg,mimetype='image/svg+xml')
+@member.route('/admin/cash',methods=['GET','POST'])
+@allowed('owner')
+def cash_review():
+    return cash.manage()
+
 @member.route('/<section>',methods=['GET','POST'])
 @allowed()
 def page(section):
+    if section=='withdraw' and cash.active():return cash.customer()
     if section not in ('dashboard','team','profile','wallet','earnings','verify-account','support','notifications','invite','settings','withdraw','deposit','history'):abort(404)
     if request.method=='POST':
         if section=='profile':
@@ -69,6 +76,9 @@ def page(section):
                 require(re.fullmatch(r'[\w.-]{2,}@[a-zA-Z]{2,}',upi),'Invalid UPI ID.')
                 data.update(upi=upi)
                 label='UPI '+upi[:2]+'••••'
+            if cash.active():
+                require(g.user['role']=='member' and not g.user['email'].endswith('@sandbox.invalid'),'Verified member access required.')
+                data['purpose']='real'
             return challenge(g.user['email'],'verification',[uid(),g.user['version'],[kind,label,data]])
         elif section=='withdraw':
             from services.payouts import enabled
@@ -85,6 +95,7 @@ def page(section):
         else:abort(405)
         return go('/'+section,'Changes saved.')
     data=dict(section=section,w=totals(uid()),link=invite(),address=unseal(g.user['address']) if g.user['address'] else '')
+    if cash.active() and section in ('dashboard','wallet','earnings'):data['cash_balance']=cash.balance(uid())
     if section=='profile':data['mobile_account']=one('SELECT * FROM mobile_accounts WHERE uid=? AND mobile=?',uid(),g.user['mobile'])
     if section in ('dashboard','wallet','history'):
         data['ledger']=rows('SELECT * FROM wallet_ledger WHERE uid=? ORDER BY created DESC'+(' LIMIT 5' if section=='dashboard' else ''),uid())
@@ -114,11 +125,14 @@ def page(section):
 def confirm(k,data):
     if k=='verification':
         kind,label,details=data
-        insert('verification_requests',id=new('V'),uid=uid(),kind=kind,label=label,payload=seal(details),status='Pending',created=now())
+        live=cash.active() and details.pop('purpose',None)=='real'
+        insert('verification_requests',id=new('REAL' if live else 'V'),uid=uid(),kind=kind,label=label,payload=seal(details),status='Pending',created=now())
         notify(uid(),label+' submitted for review.')
         return go('/verify-account','Verification requested.')
     require(k=='withdrawal','Unknown request.')
     n,dest,fee=data
+    if fee=='real':return cash.submit(n,dest)
+    require(not cash.active(),'Please start a new request.')
     require(val("SELECT count(*) FROM verification_requests WHERE kind='Identity' AND uid=? AND status='Verified'",uid()),'Identity review required.')
     require(one("SELECT id FROM verification_requests WHERE uid=? AND id=? AND kind<>'Identity' AND status='Verified'",uid(),dest),'Select a verified destination.')
     one('SELECT id FROM users WHERE id=?'+lock(),uid())

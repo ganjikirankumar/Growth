@@ -680,6 +680,49 @@ class GrowthTests(unittest.TestCase):
     def test_csrf(self):
         self.app.config['WTF_CSRF_ENABLED']=True
         self.send('/login',400,identity='bad',password='bad')
+    def test_real_manual(self):
+        from models import now,insert,seal
+        self.app.config.update(CASH_REQUESTS=True)
+        self.as_user(self.sponsor)
+        self.get('/admin/cash',403)
+        self.assertIn(b'Withdrawable earnings',self.get('/wallet').data)
+        self.get('/verify-account')
+        self.send('/withdraw',400,amount=100,destination='REAL2')
+        with self.app.app_context():
+            for key,kind in [('REAL1','Identity'),('REAL2','UPI')]:
+                insert('verification_requests',id=key,kind=kind,label=kind,uid=self.sponsor,status='Verified',payload=seal({'upi':'sample@bank'}),created=now())
+            insert('hosted_sales',ref='sale1',uid=self.buyer,product='GR003',title='Tool',page='api:GR003',amount=50000,state='paid',payment='pay_sample',paid_at=now(),created=now(),updated=now())
+            insert('shipments',ref='sale1',stage='Delivered',updated=now())
+            db().commit()
+        self.send('/withdraw',400,amount=100,destination='REAL2')
+        self.as_user(self.owner)
+        self.get('/admin/cash')
+        self.get('/admin/withdrawals')
+        details=dict(id='sale1',action='award',member=self.sponsor,confirmed='yes',amount='150',password=self.pw)
+        self.send('/admin/cash',**details)
+        self.send('/admin/cash',400,**details)
+        self.as_user(self.sponsor)
+        self.get('/withdraw')
+        def reserve():
+            self.send('/withdraw',amount=100,destination='REAL2')
+            self.otp()
+            self.send('/withdraw',400,amount=100,destination='REAL2')
+            with self.app.app_context():return val("SELECT id FROM cash_requests WHERE status='Pending'")
+        key=reserve()
+        self.as_user(self.owner)
+        self.send('/admin/cash',id=key,action='Rejected',unpaid='yes',reason='Review',password=self.pw)
+        self.as_user(self.sponsor)
+        key=reserve()
+        self.as_user(self.owner)
+        for action in ('Under review','Approved'):self.send('/admin/cash',id=key,action=action,password=self.pw)
+        self.assertIn(b'sample@bank',self.get('/admin/cash?details='+key).data)
+        paid=dict(id=key,action='Paid',reference='TEST123456',net='100',sent='yes',password=self.pw)
+        self.send('/admin/cash',**paid)
+        self.send('/admin/cash',400,**paid)
+        self.as_user(self.sponsor)
+        self.assertIn(b'TEST123456',self.get('/withdraw').data)
+        self.send('/withdraw',400,amount=100,destination='REAL2')
+
     def test_manual_review(self):
         from models import insert,seal,now
         with self.app.app_context():

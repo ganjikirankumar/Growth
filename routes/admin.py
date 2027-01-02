@@ -88,6 +88,8 @@ def act(tab):
     elif tab=='verification':
         v=one("SELECT * FROM verification_requests WHERE id=? AND status='Pending'"+lock(),rid)
         require(v and v['uid']!=uid() and action in ('Verified','Rejected'),'Review unavailable.')
+        if rid.startswith('REAL'):
+            require(g.user['role']=='owner' and (action=='Rejected' or field('external')=='yes'),'Owner must verify the actual identity or destination externally.')
         reason=field('reference')
         run('UPDATE verification_requests SET status=?,review=? WHERE id=?',action,reason,rid)
         notify(v['uid'],v['label']+' · '+action)
@@ -235,6 +237,9 @@ def panel(tab):
             if tab=='commissions':r['flag']=val('SELECT reason FROM referral_reviews WHERE order_id=?',r['order_id']) or ''
             if tab=='verification':
                 detail=unseal(val('SELECT payload FROM verification_requests WHERE id=?',r['id']))
+                if role=='owner' and r['id'].startswith('REAL') and r['status']=='Pending' and not request.args.get('export') and request.args.get('inspect')==r['id']:
+                    r['review_details']=str(detail)
+                    audit('Viewed real verification '+r['id'])
                 r['applicant']=detail['name']
                 r['provider_reference']=detail.get('reference','')
             if 'address' in r:r['address']=unseal(r['address']) if role=='owner' else 'Restricted'
