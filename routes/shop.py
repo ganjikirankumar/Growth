@@ -55,7 +55,7 @@ def change(pid):
         n=number('quantity',1,99)
         if 'set' not in request.form:n+=val('SELECT quantity FROM cart_items WHERE uid=? AND product=?',uid(),pid)
         if pid==GUIDE:
-            require(app.config['LIVE'] or app.testing,'Use the hosted guide checkout.')
+            require(app.config['LIVE'] or app.testing,'Use checkout on the product page.')
             require(n==1 and not entitled(uid()),'Only one copy per account. Check your dashboard for purchases.')
         require(product and n<=min(product['stock'],99),'This quantity is unavailable.')
         run('INSERT INTO cart_items VALUES(?,?,?) ON CONFLICT(uid,product) DO UPDATE SET quantity=excluded.quantity',uid(),pid,n)
@@ -84,7 +84,7 @@ def cart():
         method=field('method')
         require(method in ('Razorpay','Wallet','Reserve'),'Unknown payment method.')
         if has_guide:
-            require(app.config['LIVE'] or app.testing,'Use the hosted guide checkout.')
+            require(app.config['LIVE'] or app.testing,'Use checkout on the product page.')
             require(digital and items[0]['quantity']==1,'Check out the guide separately from physical products.')
             require(method=='Razorpay' and subtotal==PRICE and total==PRICE,'The guide requires a separate ₹199 Razorpay payment. Remove any coupon.')
             require(not entitled(uid()),'Your copy is already on your dashboard.')
@@ -128,6 +128,7 @@ def orders():
         o=one("SELECT * FROM orders WHERE uid=? AND id=? AND status='Pending' AND method='Reserve'"+lock(),uid(),oid)
         require(o,'Reservation unavailable.')
         if 'pay' in request.form:
+            require(not public_store(),'Archived reservations cannot be paid. Open a current product listing.')
             run("UPDATE orders SET method='Razorpay' WHERE id=?",oid)
             return start(o['amount'],oid)
         restore(oid,'Cancelled')

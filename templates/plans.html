@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% macro terms(p) %}
-<div class="plan-cover"><img src="{{p.image}}" alt=""><small>SANDBOX · {{p.distribution|upper}}</small><h3>{{p.name}}</h3><strong>{{p.total|money}}</strong> projected over {{p.days}} days</div>
+<div class="plan-cover"><img src="{{p.image}}" alt=""><small>SIMULATION · {{p.distribution|upper}}</small><h3>{{p.name}}</h3><strong>{{p.total|money}}</strong> projected over {{p.days}} days</div>
 <div class="plan-facts">
 <span>Simulation amount<b>{{p.amount|money}}</b></span><span>Projected change<b>{{(p.total-p.amount)|money}}</b></span>
 <span>Multiplier<b>{{(p.total/p.amount)|round(4)}}×</b></span><span>Activation limit<b>{{p.cap}}</b></span>
@@ -11,7 +11,7 @@
 <div class="row split"><h2>{{dict(list='Explore plans',mine='My plans',manage='Manage plans',review='Plan approvals')[mode]}}</h2>
 <div class="row buttons"><a href="/plans">Plans</a>{% if g.user %}<a href="/my-plans">My plans</a><a href="/wallet">Wallet</a>{% endif %}
 {% if g.user.role in ['owner','manager'] %}<a href="/admin">Admin</a><a href="/admin/activations">Approvals</a>{% endif %}{% if g.user.role=='owner' %}<a href="/admin/plans">Manage plans</a>{% endif %}</div></div>
-<p class="warn">Sandbox simulation only. No payment, cash value or guaranteed return. Credits cannot be spent or withdrawn. Credits accrue every 24 hours from approval. Unreviewed requests expire after seven days.</p>
+<p class="warn">Plans are free simulations. Credits cannot be spent or withdrawn. Daily plans credit every 24 hours after approval. Completion plans credit at the end. Requests expire after seven days.</p>
 {% if mode=='manage' %}
 <details class="panel" {% if edit or not items %}open{% endif %}><summary>{{'Edit plan' if edit else 'Create a draft'}}</summary>
 <form method="post" enctype="multipart/form-data" class="stack">{{token()}}<input type="hidden" name="id" value="{{edit.id}}"><input type="hidden" name="revision" value="{{edit.revision}}">
@@ -34,7 +34,7 @@
 <form class="row buttons" method="post" data-confirm>{{token()}}<input type="hidden" name="id" value="{{p.id}}">
 {% for act,label in [('Published','Publish'),('Disabled','Disable'),('Archived','Archive'),('Duplicate','Duplicate'),('Delete','Delete')] %}{% if act!=p.status and (act!='Delete' or (p.status=='Draft' and not p.participants)) %}<button name="action" value="{{act}}">{{label}}</button>{% endif %}{% endfor %}</form>
 {% elif not g.user %}<a class="btn" href="/login">Sign in to request</a>
-{% elif g.user.role=='member' %}<details><summary>Review simulation</summary><form method="post" class="stack" data-confirm>{{token()}}<input type="hidden" name="id" value="{{p.id}}"><input type="hidden" name="revision" value="{{p.revision}}"><input type="hidden" name="nonce" value="{{nonce}}"><label><input type="checkbox" required name="terms"> I agree to the simulation terms above. All credits are fictional.</label><button>Request activation</button></form></details>{% endif %}
+{% elif g.user.role=='member' %}<details><summary>Review simulation</summary><form method="post" class="stack" data-confirm>{{token()}}<input type="hidden" name="id" value="{{p.id}}"><input type="hidden" name="revision" value="{{p.revision}}"><input type="hidden" name="nonce" value="{{nonce}}"><label><input type="checkbox" required name="terms"> I agree to the simulation terms above. All credits are fictional.</label><button>Request free simulation</button></form></details>{% endif %}
 </article>{% else %}{% if items is defined %}{{empty('No plans published yet.' if mode=='list' else 'Create your first draft above.')}}{% endif %}{% endfor %}
 {% for a in records if not request.args.plan or a.plan==request.args.plan %}<article class="panel stack plan" data-record data-status-value="{{a.status}}">
 {{terms(a.p)}}<strong>{{a.status}}{% if a.started %} · Approved {{a.started[:10]}}{% endif %}</strong><small>{{a.id}} · {{a.uid}} · Requested {{a.created[:10]}}</small>
