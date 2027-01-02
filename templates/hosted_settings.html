@@ -1,3 +1,9 @@
+<section class="panel stack"><h3>Physical product checkout</h3>
+{% for i in physical %}{% set fee,area=rates[i.id] %}<details><summary>{{i.name}} &middot; {{(i.price+fee)|money}} delivered &middot; {{'Enabled' if i.active else 'Closed'}}</summary>
+<p>{{i.price|money}} + {{fee|money}} shipping. {{area}}.</p>
+{% if i.active %}<p>{{i.stock}} available</p><form method="post" action="/admin/hosted/{{i.id}}">{{token()}}<button name="action" value="disable">Disable checkout</button></form>
+{% else %}<form class="stack" method="post" action="/admin/stock/{{i.id}}">{{token()}}<input type="hidden" name="price" value="{{i.price}}"><label>Actual units ready to ship<input name="stock" type="number" min="1" max="100000" required></label>
+<label><input type="checkbox" name="confirm" value="yes" required> I confirm genuine stock, merchant approval and shipping and return terms.</label><button>Enable live payments</button></form>{% endif %}</details>{% endfor %}</section>
 <section class="panel stack"><h3>Hosted payment pages</h3>
 <p>Standard Checkout creates a fixed amount order on the server. For hosted checkout, use one live Razorpay Payment Page per approved product and price. Set a fixed INR amount including all charges. Require the alphanumeric field <strong>Growth Order Reference</strong>. Enter the page ID from the long URL. Disable the old page on Razorpay before replacing it.</p>
 {% for item in listings %}{% set h=item.mapping %}<details><summary>{{item.name}} &middot; {{item.price|money}} &middot; {{'Available' if live_listing(item.id) else 'Closed'}}</summary>
@@ -10,4 +16,4 @@
 <label><input name="approved" type="checkbox" value="yes" required> I verified merchant approval, stock or digital delivery, price, shipping and return terms and the selected checkout configuration.</label>
 <button>Save approved checkout</button></form>
 {% if h.active %}<form method="post" action="/admin/hosted/{{item.id}}">{{token()}}<button class="plain" name="action" value="disable">Disable checkout</button></form>{% endif %}</details>{% endfor %}
-<small>Sample products cannot be linked to real payments. Add a new genuine product to configure its checkout here.</small></section>
+<small>Confirm actual inventory above to start physical sales. Add a new genuine product to configure its checkout here.</small></section>

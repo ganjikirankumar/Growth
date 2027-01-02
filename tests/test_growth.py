@@ -899,3 +899,28 @@ class GrowthTests(unittest.TestCase):
         with self.app.app_context():ref=val('SELECT ref FROM hosted_sales')
         self.send('/purchases/'+ref+'/cancel')
         self.get('/purchases/'+ref+'/download',404)
+    @patch.dict(os.environ,GROWTH_PUBLIC_CHECKOUT='enabled',GUIDE_MERCHANT_ID='merchant',GUIDE_SALES='enabled',GUIDE_WEBHOOK_SECRET='x'*48)
+    @patch('services.commerce.provider')
+    def test_shipping_rates(self,provider):
+        self.app.config.update(PRODUCTION=True,RZ_ID='rzp_live_'+'fixture')
+        details=dict(recipient='Buyer',mobile='9123456782',pin='524001',street='Test street',city='Nellore',district='Nellore',state='Andhra Pradesh')
+        for i,(price,total) in enumerate([(8900,13800),(19900,27800),(54900,61800),(24900,34800)],1):
+            pid='GR00'+str(i)
+            provider.side_effect=lambda path,data:dict(data,id='order_'+pid)
+            url='/admin/stock/'+pid
+            self.as_user(self.buyer)
+            self.send(url,403,price=price,stock=1,confirm='yes')
+            self.as_user(self.owner)
+            self.get('/admin/products')
+            self.send(url,400,price=price,stock=0,confirm='yes')
+            self.send(url,price=price,stock=1,confirm='yes')
+            self.as_user(self.buyer)
+            path='/buy/'+pid
+            self.send(path,400,quote=price,**details)
+            if i!=3:self.send(path,400,quote=total,**dict(details,state='Kerala'))
+            self.send(path,200,quote=total,**details)
+            self.assertEqual(provider.call_args.args[1]['amount'],total)
+            self.as_user(self.sponsor)
+            self.send(path,400,quote=total,**details)
+            self.as_user(self.owner)
+            self.send('/admin/hosted/'+pid,action='disable')

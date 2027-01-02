@@ -210,7 +210,9 @@ def panel(tab):
     if tab=='overview' and role in ('finance','owner'):
         data.update(stats=stats(),daily=rows(queries['sales']+' LIMIT 30')[::-1],activity=rows('SELECT * FROM audit_logs ORDER BY created DESC LIMIT 10'),growth=rows('SELECT substr(created,1,10) AS day,count(*) AS members FROM users GROUP BY substr(created,1,10) ORDER BY day DESC LIMIT 30')[::-1])
     if tab=='products':
-        from services.hosted import GUIDE,TITLE,SAMPLES
+        from services.hosted import GUIDE,TITLE,SAMPLES,RATES
+        data['physical']=rows('SELECT p.id,p.name,p.price,p.stock,h.active FROM products p LEFT JOIN hosted_catalog h ON p.id=h.product WHERE p.id IN (?,?,?,?) ORDER BY p.id',*sorted(SAMPLES))
+        data['rates']=RATES
         listing=one('SELECT * FROM hosted_catalog WHERE product=?',GUIDE)
         listing['page']=listing.get('page') or os.getenv('GUIDE_PAGE_ID','')
         data['listings']=[dict(id=GUIDE,name=TITLE,price=listing['price'],mapping=listing)]

@@ -6,7 +6,37 @@ from services.commerce import bind,opened,destination,credentials
 from services.guide import GUIDE,TITLE,guide_bytes
 
 hosted=Blueprint('hosted',__name__)
-SAMPLES={'GR001','GR002','GR003','GR004'}
+RATES={'GR001':(4900,'Andhra Pradesh and Telangana, 4-7 days'),
+       'GR002':(7900,'Nellore city only, 2-4 days'),
+       'GR003':(6900,'Serviceable Indian PIN codes, 5-7 days'),
+       'GR004':(9900,'Andhra Pradesh, 4-7 days')}
+SAMPLES=set(RATES)
+
+@hosted.post('/admin/stock/<pid>')
+@allowed('owner')
+def activate_stock(pid):
+    require(pid in RATES and field('confirm')=='yes','Confirm the physical stock and shipping terms.')
+    stock=number('stock',1,100000)
+    one('SELECT product FROM hosted_catalog WHERE product=?'+lock(),pid)
+    p=one('SELECT * FROM products WHERE id=?'+lock(),pid)
+    require(p and p['published'] and str(p['price'])==field('price') and credentials(),'Check publication, price and live keys.')
+    require(not val("SELECT count(*) FROM hosted_sales WHERE product=? AND state='pending'",pid),'Resolve pending orders before changing available stock.')
+    require(not val('SELECT active FROM hosted_catalog WHERE product=?',pid),'Already active. Use product editing for restocks.')
+    run('UPDATE products SET stock=?,delivery=? WHERE id=?',stock,RATES[pid][1],pid)
+    run('''INSERT INTO hosted_catalog(product,page,price,active,updated) VALUES(?,?,?,1,?)
+           ON CONFLICT(product) DO UPDATE SET active=1,page=excluded.page,price=excluded.price,updated=excluded.updated,asset=NULL''',pid,'api:'+pid,p['price'],now())
+    audit('Owner confirmed inventory '+pid+' '+str(stock))
+    return go('/admin/products','Live product enabled with confirmed stock.')
+
+def check_region(pid):
+    if pid not in RATES:return
+    state=field('state',60).casefold()
+    pin=field('pin',6)
+    ap=state in ('andhra pradesh','ap') and 515<=int(pin[:3])<=535
+    ts=state in ('telangana','ts','tg') and 500<=int(pin[:3])<=509
+    city=field('city',60).casefold()
+    require({'GR001':ap or ts,'GR002':ap and city=='nellore' and pin.startswith('524'),'GR003':True,'GR004':ap}[pid],'Delivery area or PIN mismatch. '+RATES[pid][1])
+
 
 def public_store():
     return app.config['PRODUCTION'] and not app.config['LIVE']
@@ -15,7 +45,7 @@ def ready(preview=False):
     return (opened() or (preview and g.user and g.user["role"]=="owner" and credentials())) and (app.testing or (pg() and app.config['PRODUCTION'])) and os.getenv('GUIDE_SALES')=='enabled' and len(os.getenv('GUIDE_WEBHOOK_SECRET',''))>=32 and bool(os.getenv('GUIDE_MERCHANT_ID'))
 
 def listing(pid,reserved=False,preview=False):
-    if pid in SAMPLES or not ready(preview):return {}
+    if not ready(preview):return {}
     rec=one('SELECT * FROM hosted_catalog WHERE product=? AND active=1',pid)
     if not rec:return {}
     if pid==GUIDE:
@@ -26,6 +56,10 @@ def listing(pid,reserved=False,preview=False):
                  FROM products p WHERE id=? AND published=1""",pid)
         if not p or p['price']!=rec['price'] or not p['image'] or (not rec['asset'] and not reserved and not p['stock']):return {}
         rec.update(title=p['name'],image=p['image'])
+        if pid in RATES:
+            if rec['asset'] or rec['page']!='api:'+pid:return {}
+            rec['shipping'],rec['area']=RATES[pid]
+            rec['price']+=rec['shipping']
     if rec['page']=='api:'+pid:
         if not credentials():return {}
         rec['url']='/guide' if pid==GUIDE else '/products/'+pid
@@ -51,12 +85,12 @@ def asset_bytes(asset):
 @hosted.post('/admin/hosted/<pid>')
 @allowed('owner')
 def configure(pid):
-    require(pid not in SAMPLES,'Sample listings cannot accept real payments.')
     prev=one('SELECT * FROM hosted_catalog WHERE product=?'+lock(),pid)
     if request.form.get('action')=='disable':
         run('UPDATE hosted_catalog SET active=0 WHERE product=?',pid)
         audit('Closed hosted checkout '+pid)
         return go('/admin/products','Checkout disabled. Existing purchases remain available.')
+    require(pid not in SAMPLES,'Confirm physical inventory first.')
     p=one('SELECT * FROM products WHERE id=?'+lock(),pid) if pid!=GUIDE else prev
     require(p and request.form.get('approved')=='yes','Confirm product approval and the fixed Razorpay price.')
     price=number('price',100,100000000,100)
@@ -116,8 +150,9 @@ def order(pid):
         address=None
         if not sale['asset']:
             dest=destination()
+            check_region(pid)
             require(len(dest)>=12 and re.search(r'[1-9][0-9]{5}',dest),'Enter the delivery address and six-digit PIN.')
-            require(run('UPDATE products SET stock=stock-1 WHERE id=? AND published=1 AND price=? AND stock>0',pid,sale['price']).rowcount,'Out of stock or price changed.')
+            require(run('UPDATE products SET stock=stock-1 WHERE id=? AND published=1 AND price=? AND stock>0',pid,sale['price']-sale.get('shipping',0)).rowcount,'Out of stock or price changed.')
             address=seal(dest)
         ref='G'+secrets.token_hex(12).upper()
         row=dict(ref=ref,uid=who,product=pid,title=sale['title'],image=sale['image'],page=sale['page'],amount=sale['price'],asset=sale['asset'],address=address,state='pending',created=now(),updated=now())
