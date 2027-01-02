@@ -1,10 +1,13 @@
 {% extends 'base.html' %}{% block body %}
 <a href="/admin">Admin dashboard</a><h2>Live sales</h2>
 <p class="warn">Public checkout {{'enabled' if can_pay else 'paused'}}. The guide webhook remains available for previous orders.</p>
+{% if preview_guide.page=='api:GDG01' and preview_guide.price==19900 %}<details class="panel"><summary>Owner verification &middot; {{preview_guide.title}}</summary>
+<p>This creates an unpaid live Razorpay order in your account. Opening checkout does not charge you. Do not approve a payment for testing. Cancel the unpaid order under My purchases when finished.</p>
+<form action="/admin/live-sales/guide-preview" method="post">{{token()}}<input type="hidden" name="quote" value="{{preview_guide.price}}"><button>Prepare private ₹199 checkout</button></form></details>{% endif %}
 {% if can_check %}<form action="/admin/live-sales/reconcile" method="post">{{token()}}<button>Check latest 100 Razorpay payments</button></form>{% endif %}
 <form class="row filters"><input name="q" placeholder="Search buyer, product, status or ID" value="{{request.args.q}}"><label>From<input type="date" name="start" value="{{request.args.start}}"></label><label>Through<input type="date" name="end" value="{{request.args.end}}"></label><button>Filter</button><button name="export" value="csv">Export CSV</button></form>
 <div class="grid metrics">{% for label,value in [('Verified payments',totals.verified),('Gross sales',totals.gross|money),('Today (IST)',totals.today|money),('Refunds',totals.refunds|money)] %}<div class="metric"><small>{{label}}</small><b>{{value}}</b></div>{% endfor %}</div>
-<div class="row">{% for state in ['pending','paid','failed','cancelled','expired','refunded'] %}<a class="btn plain" href="?q={{state}}">{{state|title}} {{sales|selectattr('state','equalto',state)|list|length}}</a>{% endfor %}</div>
+<div class="row status-links">{% for state in ['pending','paid','failed','cancelled','expired','refunded'] %}<a class="btn plain" href="?q={{state}}">{{state|title}} {{sales|selectattr('state','equalto',state)|list|length}}</a>{% endfor %}</div>
 <p>Dates use verified payment time where available, otherwise order creation. Fees appear only when supplied by Razorpay. Amounts are in INR.</p>
 <div class="scroll"><table><thead><tr><th>Order</th><th>Customer</th><th>Status</th><th>Payment</th><th>Gross</th><th>Refunded</th><th>Fee</th><th>Verified time (IST)</th></tr></thead><tbody>
 {% for r in sales %}<tr><td>{{r.title}}<br>{{r.ref}}<br>{{r.provider_order or ''}}<br>

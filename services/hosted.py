@@ -11,11 +11,11 @@ SAMPLES={'GR001','GR002','GR003','GR004'}
 def public_store():
     return app.config['PRODUCTION'] and not app.config['LIVE']
 
-def ready():
-    return opened() and (app.testing or (pg() and app.config['PRODUCTION'])) and os.getenv('GUIDE_SALES')=='enabled' and len(os.getenv('GUIDE_WEBHOOK_SECRET',''))>=32 and bool(os.getenv('GUIDE_MERCHANT_ID'))
+def ready(preview=False):
+    return (opened() or (preview and g.user and g.user["role"]=="owner" and credentials())) and (app.testing or (pg() and app.config['PRODUCTION'])) and os.getenv('GUIDE_SALES')=='enabled' and len(os.getenv('GUIDE_WEBHOOK_SECRET',''))>=32 and bool(os.getenv('GUIDE_MERCHANT_ID'))
 
-def listing(pid,reserved=False):
-    if pid in SAMPLES or not ready():return {}
+def listing(pid,reserved=False,preview=False):
+    if pid in SAMPLES or not ready(preview):return {}
     rec=one('SELECT * FROM hosted_catalog WHERE product=? AND active=1',pid)
     if not rec:return {}
     if pid==GUIDE:
@@ -102,8 +102,10 @@ def order(pid):
     one('SELECT id FROM users WHERE id=?'+lock(),who)
     expire(who)
     one('SELECT product FROM hosted_catalog WHERE product=?'+lock(),pid)
-    sale=listing(pid,reserved=bool(val("SELECT count(*) FROM hosted_sales WHERE uid=? AND product=? AND state='pending'",who,pid)))
+    preview=request.endpoint=='hosted.preview'
+    sale=listing(pid,preview=preview,reserved=bool(val("SELECT count(*) FROM hosted_sales WHERE uid=? AND product=? AND state='pending'",who,pid)))
     require(sale,'Checkout is closed. Review your purchases before trying again.')
+    if preview:require(pid==GUIDE and sale['page']=='api:'+GUIDE and sale['asset'] and sale['price']==19900,'Check the approved guide configuration.')
     if sale['asset'] and one("SELECT ref FROM hosted_sales WHERE uid=? AND product=? AND state='paid'",who,pid):
         return redirect('/purchases')
     require(field('quote')==str(sale['price']),'Price changed. Review the listing.')
@@ -122,6 +124,12 @@ def order(pid):
         insert('hosted_sales',**row)
         audit('Created hosted order '+ref)
     return checkout(row)
+
+@hosted.post('/admin/live-sales/guide-preview')
+@allowed('owner')
+def preview():
+    audit('Owner opened private guide verification')
+    return order(GUIDE)
 
 def checkout(row):
     provider_order=bind(row)
@@ -302,6 +310,6 @@ def report():
         return Response(out.getvalue(),mimetype='text/csv',headers={'Content-Disposition':'attachment; filename=Growth-sales.csv'})
     paid=[r for r in sales if r['payment']]
     totals=dict(verified=len(paid),gross=sum(r['amount'] for r in paid),today=sum(r['amount'] for r in paid if (r['paid_at'] or '')[:10]==now()[:10]),refunds=sum(r['refunded'] for r in paid))
-    return render_template('sales.html',sales=sales,totals=totals,can_check=credentials(),can_pay=opened(),batches=rows('SELECT * FROM merchant_batches ORDER BY processed DESC'),
+    return render_template('sales.html',sales=sales,totals=totals,preview_guide=listing(GUIDE,preview=True) if not opened() and g.user['role']=='owner' else {},can_check=credentials(),can_pay=opened(),batches=rows('SELECT * FROM merchant_batches ORDER BY processed DESC'),
         exceptions=rows("SELECT * FROM guide_events WHERE outcome='review' ORDER BY created DESC LIMIT 100"))
 

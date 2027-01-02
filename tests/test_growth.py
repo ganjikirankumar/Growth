@@ -877,3 +877,25 @@ class GrowthTests(unittest.TestCase):
         self.event('refund.processed','rfnd_end',19900,payment_id='pay_historical')
         self.get(url+'/download',404)
 
+    @patch.dict(os.environ,GROWTH_PUBLIC_CHECKOUT='',GUIDE_MERCHANT_ID='merchant',GUIDE_SALES='enabled',GUIDE_WEBHOOK_SECRET='x'*48)
+    @patch('services.hosted.guide_bytes',return_value=b'pdf')
+    @patch('services.commerce.provider')
+    def test_private_preview(self,provider,*mocks):
+        self.app.config.update(PRODUCTION=True,RZ_ID='rzp_live_'+'fixture')
+        with self.app.app_context():
+            run("UPDATE hosted_catalog SET page='api:GDG01'")
+            db().commit()
+        path='/admin/live-sales/guide-preview'
+        self.as_user(self.buyer)
+        self.send(path,403,quote='19900')
+        self.as_user(self.staff)
+        self.send(path,403,quote='19900')
+        self.as_user(self.owner)
+        self.send('/guide/order',400,quote='19900')
+        self.assertIn(b'Prepare private',self.get('/admin/live-sales').data)
+        provider.side_effect=lambda path,data: dict(data,id='order_check')
+        for _ in range(2):self.assertIn(b'Open Razorpay checkout',self.send(path,200,quote='19900').data)
+        self.assertEqual(provider.call_count,1)
+        with self.app.app_context():ref=val('SELECT ref FROM hosted_sales')
+        self.send('/purchases/'+ref+'/cancel')
+        self.get('/purchases/'+ref+'/download',404)

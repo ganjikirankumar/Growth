@@ -7,3 +7,4 @@
 .panel code{display:block;background:#eff6f2;padding:12px;border-radius:10px;overflow-wrap:anywhere;letter-spacing:.04em}
 .panel .row>div,.stack,.grid>*{min-width:0}
 @media(max-width:640px){.panel .row{flex-wrap:wrap}.panel .btn,.panel button,.filters>*{max-width:100%;white-space:normal}.panel .stack,.panel input,.panel select{min-width:0;max-width:100%}.panel h3,.panel .pre{overflow-wrap:anywhere}.scroll td,.scroll th{padding:10px}.filters label{width:100%}}
+.row.status-links{display:flex;flex-wrap:wrap;gap:.5rem;margin-block:1rem}.status-links .btn{min-width:0;padding:.65rem .8rem}

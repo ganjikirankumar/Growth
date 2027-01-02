@@ -54,7 +54,7 @@ def create_app(overrides=None):
     csrf.init_app(site)
     @site.before_request
     def limit_auth():
-        if request.method!='POST' or (request.blueprint not in ('auth','mobile_auth') and request.endpoint not in ('admin.manual_request','commerce.reconcile','commerce.recent','commerce.refund_request')) or request.endpoint=='auth.logout':return
+        if request.method!='POST' or (request.blueprint not in ('auth','mobile_auth') and request.endpoint not in ('admin.manual_request','commerce.reconcile','commerce.recent','commerce.refund_request','hosted.preview')) or request.endpoint=='auth.logout':return
         from routes.auth import history
         action=request.endpoint
         limit=60 if action=='mobile_auth.check_referral' else 8 if action in ('mobile_auth.register','mobile_auth.recovery') else 30

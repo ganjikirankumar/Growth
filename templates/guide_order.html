@@ -1,12 +1,12 @@
 {% extends 'base.html' %}{% block body %}
-<section class="panel narrow stack" style="overflow-wrap:anywhere"><small>SECURE CHECKOUT &middot; INR</small>
+<section class="panel narrow stack" style="overflow-wrap:anywhere">{% if request.endpoint=='hosted.preview' %}<p class="warn">Private owner check. This is a live order. Close the payment window without authorising a charge.</p>{% endif %}<small>SECURE CHECKOUT &middot; INR</small>
 <div class="row"><img src="{{sale.image}}" width="80" alt=""><h3>{{sale.title}}</h3></div>
 <p>One item &middot; {{'PDF download, no shipping fee' if sale.asset else 'Delivery included'}} &middot; <strong>{{sale.amount|money}}</strong></p>
 <small>Growth order reference</small><code>{{reference}}</code><button type="button" class="plain" data-copy="{{reference}}">Copy reference</button>
 <p>Keep the order reference unchanged. Check the amount and merchant on Razorpay. Only use the QR shown by Razorpay for this checkout. If a QR expires, reopen the unpaid order and use a fresh code.</p>
 {% if provider_order %}
 <form id="store-checkout" action="/purchases/{{reference}}/verify" method="post" data-key="{{key}}" data-order="{{provider_order}}" data-amount="{{sale.amount}}">{{token()}}
-<button type="button" id="store-pay">Pay {{sale.amount|money}} on Razorpay</button>
+<button type="button" id="store-pay">{{'Open Razorpay checkout' if request.endpoint=='hosted.preview' else 'Pay '+(sale.amount|money)+' on Razorpay'}}</button>
 <p role="status" aria-live="polite" id="store-message"></p></form>
 <script defer src="https://checkout.razorpay.com/v1/checkout.js"></script><script defer src="/static/js/store.js"></script>
 {% else %}<a class="btn" href="{{url}}"  rel="noreferrer">Pay {{sale.amount|money}} on Razorpay</a>{% endif %}

@@ -40,7 +40,7 @@
 <p>Review the request, reserve it, then record the result. Growth never sends a transfer automatically.</p>
 {% if not config.LIVE %}<div class="warn">Simulation only. Do not pay these requests with real money.</div>{% endif %}</section>{% endif %}
 {% if tab=='products' %}{% include 'hosted_settings.html' %}{% endif %}
-{% if tab in ['overview','sales','payments','withdrawals','recharges'] and public_store() %}<p class="warn">The legacy figures below are simulated. <a href="/admin/live-sales">View verified product sales</a></p>{% endif %}
+{% if tab in ['overview','orders','sales','payments','withdrawals','recharges'] and public_store() %}<p class="warn">The legacy figures below are simulated. <a href="/admin/live-sales">View verified product sales</a></p>{% endif %}
 {% if records is defined %}<form class="row filters"><input name="q" placeholder="Search records" value="{{request.args.q}}"><input type="date" name="start" value="{{request.args.start}}"><input type="date" name="end" value="{{request.args.end}}"><button>Filter</button>{% if records %}<button name="export" value="csv">CSV</button><button name="export" value="pdf">PDF</button>{% endif %}</form>
 {% if records %}<div class="scroll"><table><thead><tr><th>Review</th>{% for k in records[0] %}<th>{{k|replace('_',' ')|title}}</th>{% endfor %}</tr></thead><tbody>{% for r in records %}<tr><td>{{action(r)}}</td>{% for k,v in r.items() %}<td>{% if k in ['amount','price','mrp','revenue','fee','tax','net'] or (k in ['discount','delivery'] and tab=='orders') %}{{v|money}}{% elif k=='rate' %}{{v/100}}%{% elif k=='created' %}{{v[:16]}}{% else %}{{v if v!=none else '—'}}{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>{% else %}{{empty()}}{% endif %}{% endif %}
 {% endblock %}
