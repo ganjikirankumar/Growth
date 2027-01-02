@@ -94,7 +94,10 @@ def page(section):
         if session.get('new_key'):
             mid,key,expiry=unseal(session.pop('new_key'))
             if mid==uid() and expiry>time.time():data['private_key']=key
-        data.update(items=products()[:4],banners=rows('SELECT * FROM banners ORDER BY created DESC LIMIT 5'))
+        data['plans_list']=[] if app.config['LIVE'] else rows("SELECT id,name,image,amount,days FROM plans WHERE status='Published' ORDER BY position,name")
+        data['guide_price']=val("SELECT price FROM hosted_catalog WHERE product='GDG01'")
+        data['latest']=rows('SELECT ref,title,state,amount FROM hosted_sales WHERE uid=? ORDER BY created DESC LIMIT 3',uid())
+        data.update(items=[i for i in products() if i['id']!='GDG01'],banners=rows('SELECT * FROM banners ORDER BY created DESC LIMIT 5'))
     if section in ('dashboard','notifications'):
         data['notes']=rows('SELECT * FROM notifications WHERE uid=? OR uid IS NULL ORDER BY created DESC'+(' LIMIT 3' if section=='dashboard' else ''),uid())
     if section in ('profile','verify-account','withdraw'):

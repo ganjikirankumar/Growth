@@ -28,7 +28,7 @@
 <div class="metric"><small>Simulated credits</small><b>{{records|sum(attribute='credited')|money}}</b></div><div class="metric"><small>Remaining active</small><b>{{records|sum(attribute='remaining')|money}}</b></div></div>{% endif %}
 {% if mode in ['manage','review'] %}<div class="row"><input data-filter placeholder="Search by plan, member or status"><select data-status aria-label="Filter status"><option value="">All statuses</option>{% for v in (['Draft','Published','Disabled','Archived'] if mode=='manage' else ['Pending','Active','Completed','Rejected','Cancelled','Expired']) %}<option {% if request.args.status==v %}selected{% endif %}>{{v}}</option>{% endfor %}</select></div>{% endif %}
 <div class="plan-grid">
-{% for p in items %}<article class="panel stack plan" data-record data-status-value="{{p.status}}">{{terms(p)}}
+{% for p in items %}<article id="plan-{{p.id}}" class="panel stack plan" style="scroll-margin-top:90px" data-record data-status-value="{{p.status}}">{{terms(p)}}
 {% if mode=='manage' %}<b>{{p.status}} · Position {{p.position}}</b><small>{{p.id}} · {{p.participants}} requests · {{p.running}} active</small>
 <div class="row buttons"><a href="?edit={{p.id}}">Edit</a><a href="/admin/activations?plan={{p.id}}">History</a></div>
 <form class="row buttons" method="post" data-confirm>{{token()}}<input type="hidden" name="id" value="{{p.id}}">
