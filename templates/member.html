@@ -14,7 +14,7 @@
 {% if config.CASH_REQUESTS and s=='verify-account' %}<p>For manual payouts, verify your identity and a destination in your own name. Never share passwords, PINs or OTPs.</p>
 {% elif config.CASH_REQUESTS and s=='earnings' %}<h3>Practice history · No cash value</h3>
 {% elif not config.LIVE and s in ['withdraw','verify-account','earnings','history'] %}<div class="warn">Practice only. No cash payouts. Never enter real bank details for practice.</div>{% endif %}
-{% if s in ['dashboard','wallet'] %}{% if not config.LIVE %}{% if public_store() and not recharge_enabled() and not purchase_credit() %}{% if s=='wallet' %}<section class="panel row split"><strong>Recharge not enabled</strong></section>{% endif %}{% else %}<section class="panel stack"><h3>Purchase wallet</h3><strong>{{purchase_credit()|money}}</strong>
+{% if s in ['dashboard','wallet'] %}{% if not config.LIVE %}{% if s=='wallet' %}{% with stats=wallet_stats,available=recharge_enabled() %}{% include 'wallet_card.html' %}{% endwith %}{% elif recharge_enabled() or purchase_credit() %}<section class="panel stack"><h3>Purchase wallet</h3><strong>{{purchase_credit()|money}}</strong>
 <p>Purchase credit cannot be withdrawn.</p>
 <div class="row buttons"><a class="btn" href="/products">Shop products</a><a href="/recharge">{{'Recharge and history' if recharge_enabled() else 'Credit history'}}</a></div>
 {% if not recharge_enabled() %}<small>Recharge not enabled</small>{% endif %}</section>{% endif %}

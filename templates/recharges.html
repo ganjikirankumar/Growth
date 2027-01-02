@@ -1,18 +1,22 @@
 {% extends 'base.html' %}{% block body %}
-<div class="row split"><h2>{{'Recharge requests' if admin else 'Purchase wallet'}}</h2><a href="{{'/admin' if admin else '/wallet'}}">Back to {{'admin' if admin else 'wallet'}}</a></div>
-{% if not available %}<p class="panel">Recharge not enabled</p>{% endif %}
-{% if available or admin or requests or entries or credit %}
-{% if not admin %}<section class="panel stack"><small>Purchase credit</small><h2>{{credit|money}}</h2>
-{% if available %}<p>For product checkout only. No withdrawals or transfers. Verified payments are credited automatically.</p>{% endif %}
-{% if available and g.user.role=='member' %}<form action="/recharge" method="post" class="stack">{{token()}}
-<div class="row buttons">{% for n in [100,500,1000,2000,5000] %}<button type="button" data-amount="{{n}}">₹{{n}}</button>{% endfor %}</div>
-<label>Amount in rupees<input name="amount" type="number" required min="100" max="50000" step="0.01" inputmode="decimal"></label><button>Continue to Razorpay</button></form>{% endif %}</section>{% endif %}
+<div class="row split"><h2>{{'Wallet recharge management' if admin else 'Wallet recharge'}}</h2><a href="{{'/admin' if admin else '/wallet'}}">Back to {{'admin' if admin else 'wallet'}}</a></div>
+{% if not admin %}{% include 'wallet_card.html' %}{% else %}
+<div class="grid metrics">{% for label,value in [('Gross collections',stats.total|money),('Today',stats.today|money),('Refunded',stats.refunds|money),('Successful',stats.success),('Pending',stats.pending),('Failed',stats.failed)] %}<div class="metric"><small>{{label}}</small><b>{{value}}</b></div>{% endfor %}</div>
+<details class="panel"><summary>Member purchase balances</summary>{% for u in balances %}<p>{{u.id}} · {{u.name}} · {{u.amount|money}}</p>{% endfor %}</details>
+<details class="panel"><summary>Merchant settlements · All products and recharges</summary>Verify bank receipt using the UTR. These batches are account-wide.
+{% for b in batches %}<p>{{b.processed[:16]}} · {{b.id}} · {{b.amount|money}} · Fees {{b.fees|money}} · Tax {{b.tax|money}} · UTR {{b.utr}}</p>{% else %}<p>No settlement events received.</p>{% endfor %}</details>
+<details class="panel"><summary>Recent payment events and audit log</summary>{% for e in events %}<p>{{e.created[:16]}} · {{e.ref}} · {{e.kind}} · {{e.event}}</p>{% endfor %}{% for l in logs %}<p>{{l.created[:16]}} · {{l.action}}</p>{% endfor %}</details>
+<form class="panel row"><input name="q" placeholder="Member or transaction ID" value="{{request.args.q}}"><select name="status"><option value="">All statuses</option>{% for v in ['Successful','Pending','Failed','Cancelled','Refunded','Partial refund','Refund required'] %}<option {% if request.args.status==v %}selected{% endif %}>{{v}}</option>{% endfor %}</select>
+<label>From<input name="start" type="date" value="{{request.args.start}}"></label><label>To<input name="end" type="date" value="{{request.args.end}}"></label><button>Filter</button></form>{% endif %}
 <h3>{{'Recharge activity' if admin else 'Recharge history'}}</h3>
-{% for r in requests %}<article class="panel stack" style="overflow-wrap:anywhere;margin-bottom:1rem"><div class="row split"><strong>{{r.amount|money}}</strong><b>{{r.state}}</b></div>
+{% for r in requests %}<article class="panel stack" style="overflow-wrap:anywhere;margin-bottom:1rem"><div class="row split"><strong>{{r.amount|money}}</strong><b>{{r.label}}</b></div>
 {% if admin %}<div>{{r.name}} · {{r.uid}}</div>{% endif %}<small>{{r.ref}} · {{r.created[:16]}} IST</small>
 <div>{{r.provider_order}} · {{r.payment or 'No confirmed payment'}} {{r.method or ''}}</div>
+{% if r.after_paise is not none %}<small>Balance at credit {{r.before_paise|money}} → {{r.after_paise|money}}</small>{% endif %}
+{% if admin and r.fee is not none %}Fee {{r.fee|money}} · Tax {{r.tax|money}}{% endif %}
 {% if r.reason %}<p>{{r.reason}}</p>{% endif %}{% if r.refunded %}Refunded {{r.refunded|money}}{% endif %}
-{% if r.state!='Refunded' %}<form method="post" action="/recharge/{{r.ref}}/check">{{token()}}<button class="plain">Check payment status</button></form>{% endif %}
+{% if r.state!='Refunded' %}<form method="post" action="/recharge/{{r.ref}}/check" {% if not admin and r.label=='Pending' %}data-pending{% endif %}>{{token()}}<button class="plain">Check payment status</button></form>{% endif %}
+{% if not admin and r.label=='Pending' %}<form method="post" action="/recharge/{{r.ref}}/cancel">{{token()}}<button class="plain">Cancel unpaid recharge</button></form>{% endif %}
 {% if admin and g.user.role=='owner' and r.state=='Pending approval' %}
 <form method="post" data-confirm class="stack" action="/admin/recharge-requests/{{r.ref}}">{{token()}}
 {{input('password','Owner password','password')}}{{input('reason','Reason required for rejection','text','',false)}}
@@ -20,6 +24,5 @@
 <button class="plain" name="action" value="reject">Reject and flag for refund</button></form>{% endif %}
 {% if admin and r.state in ('Refund required','Partial refund') %}<p>Check the remaining amount in <a href="https://dashboard.razorpay.com/app/payments">Razorpay Payments</a> before issuing a refund. Then check payment status here.</p>{% endif %}
 </article>{% else %}{{empty('No recharge requests yet.')}}{% endfor %}
-{% if not admin %}<h3>Credit activity</h3>{% for e in entries %}<p class="line">{{e.created[:16]}} · {{e.kind}} · {{e.amount|money}} · {{e.ref}}</p>{% else %}{{empty('No purchase credit activity yet.')}}{% endfor %}{% endif %}
-{% endif %}
-{% endblock %}
+{% if not admin %}<h3>Credit activity</h3>{% for e in entries %}<p class="line">{{e.created[:16]}} · {{e.kind}} · {{e.amount|money}} · {{e.ref}}{% if e.after_paise is not none %} · Balance {{e.after_paise|money}}{% endif %}</p>{% else %}{{empty('No purchase credit activity yet.')}}{% endfor %}{% endif %}
+<script defer src="/static/js/recharge.js"></script>{% endblock %}

@@ -4,6 +4,7 @@
   const message = document.getElementById('store-message');
   button.onclick = () => {
     button.disabled = true;
+    message.textContent = 'Opening Razorpay…';
     const warn = text => { message.textContent = text; };
     try {
       const checkout = new Razorpay({
@@ -20,13 +21,15 @@
           }
           form.submit();
         },
-        modal: {ondismiss: () => warn('Checkout closed. Check your payment history before trying again.')},
+        modal: {ondismiss: () => { button.disabled=false; warn('Checkout closed. Check your payment history before trying again.'); }},
         retry: {enabled:false}
       });
       checkout.on('payment.failed', () => warn('Payment failed. If debited, check your payment history before retrying.'));
       checkout.open();
     } catch {
+      button.disabled=false;
       warn('Could not open Razorpay. Check your connection and resume from your payment history.');
     }
   };
+  if(form.dataset.topup==='yes' && performance.getEntriesByType('navigation')[0]?.type==='navigate')button.click();
 })();

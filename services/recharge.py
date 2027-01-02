@@ -16,7 +16,10 @@ def balance():
     return val('SELECT SUM(amount) FROM purchase_credit_entries WHERE uid=?',uid())
 
 def entry(user,ref,n,kind):
+    one('SELECT id FROM users WHERE id=?'+lock(),user)
+    before=val('SELECT SUM(amount) FROM purchase_credit_entries WHERE uid=?',user)
     insert('purchase_credit_entries',uid=user,ref=ref,amount=n,kind=kind,created=now())
+    insert('credit_snapshots',ref=ref,before_paise=before,after_paise=before+n)
 
 def handle(obj,status,payment,refunds):
     # Called only after signed notification or authenticated provider fetch and event deduplication.
@@ -41,7 +44,7 @@ def handle(obj,status,payment,refunds):
         else:
             if obj.get('amount_refunded',0)>refunds:abort(409)
             state=('Refunded' if refunds==r['amount'] else 'Partial refund') if refunds else 'Refund required'
-            if not refunds and status=='captured' and enabled() and one("SELECT id FROM users WHERE id=? AND status='active' AND role='member'"+lock(),r['uid']):
+            if not refunds and not r['reason'] and status=='captured' and enabled() and one("SELECT id FROM users WHERE id=? AND status='active' AND role='member'"+lock(),r['uid']):
                 entry(r['uid'],r['ref'],r['amount'],'Approval')
                 state='Approved'
             run('UPDATE purchase_recharges SET payment=?,method=?,state=?,refunded=?,updated=? WHERE ref=?',
@@ -49,15 +52,60 @@ def handle(obj,status,payment,refunds):
             if refunds:run("UPDATE guide_events SET outcome='matched' WHERE payment=? AND kind='refund.processed'",payment)
             for owner in rows("SELECT id FROM users WHERE role='owner' AND status='active'"):
                 notify(owner['id'],'Recharge '+r['ref']+' · '+state)
+    insert('recharge_events',event=obj['id'],ref=r['ref'],kind=status,fee=obj.get('fee'),tax=obj.get('tax'),created=now())
     audit('Recharge '+r['ref']+' '+state)
     notify(r['uid'],'Recharge '+r['ref']+' · '+state)
     return True
 
+def history(admin=False):
+    sql="""SELECT r.*,u.name,e.fee,e.tax,e.created captured_at,c.before_paise,c.after_paise
+        FROM purchase_recharges r JOIN users u ON r.uid=u.id
+        LEFT JOIN credit_snapshots c ON c.ref=r.ref
+        LEFT JOIN recharge_events e ON e.event=r.payment AND e.kind='captured'"""
+    return rows(sql+' ORDER BY r.created DESC') if admin else rows(sql+' WHERE r.uid=? ORDER BY r.created DESC',uid())
+
+def summary_data(data):
+    paid=[r for r in data if r['payment']]
+    return dict(total=sum(r['amount'] for r in paid),today=sum(r['amount'] for r in paid if (r['captured_at'] or r['updated'])[:10]==now()[:10]),
+        refunds=sum(r['refunded'] for r in paid),success=sum(r['state']=='Approved' for r in data),
+        pending=sum(r['state']=='Awaiting payment' for r in data),failed=sum(r['state']=='Failed' and not r['reason'] for r in data))
+
+@recharge.app_context_processor
+def wallet_context():
+    if request.path!='/wallet' or not g.get('user'):return {}
+    data=history()
+    for r in data:r['label']=label(r)
+    return dict(wallet_stats=summary_data(data),latest_recharges=data[:5])
+
+def label(r):
+    return 'Cancelled' if r['state']=='Failed' and r['reason'] else {'Approved':'Successful','Awaiting payment':'Pending'}.get(r['state'],r['state'])
+
 def show(admin=False):
-    sql='SELECT r.*,u.name FROM purchase_recharges r JOIN users u ON r.uid=u.id'
-    data=rows(sql+' ORDER BY r.created DESC') if admin else rows(sql+' WHERE r.uid=? ORDER BY r.created DESC',uid())
-    return render_template('recharges.html',admin=admin,requests=data,available=enabled(),credit=balance(),
-        entries=[] if admin else rows('SELECT * FROM purchase_credit_entries WHERE uid=? ORDER BY created DESC',uid()))
+    data=history(admin)
+    totals=summary_data(data)
+    for r in data:
+        r['label']=label(r)
+    if admin:
+        q=request.args.get('q','').lower().strip()
+        state=request.args.get('status','')
+        data=[r for r in data if (not state or r['label']==state) and q in ' '.join(map(str,r.values())).lower()
+            and request.args.get('start','')<=r['created'][:10]<=(request.args.get('end') or '9999')]
+    return render_template('recharges.html',admin=admin,requests=data,available=enabled(),credit=balance(),stats=totals,
+        balances=rows("SELECT u.name,u.id,coalesce(sum(e.amount),0) amount FROM users u LEFT JOIN purchase_credit_entries e ON e.uid=u.id WHERE u.role='member' GROUP BY u.id,u.name ORDER BY u.name") if admin else [],
+        batches=rows('SELECT * FROM merchant_batches ORDER BY processed DESC LIMIT 100') if admin else [],
+        logs=rows("SELECT * FROM audit_logs WHERE lower(action) LIKE ? ORDER BY created DESC LIMIT 100",'%recharge%') if admin else [],
+        events=rows('SELECT * FROM recharge_events ORDER BY created DESC LIMIT 100') if admin else [],
+        entries=[] if admin else rows('SELECT e.*,s.before_paise,s.after_paise FROM purchase_credit_entries e LEFT JOIN credit_snapshots s ON s.ref=e.ref WHERE uid=? ORDER BY created DESC',uid()))
+
+@recharge.post('/recharge/<ref>/cancel')
+@allowed('member')
+def cancel_recharge(ref):
+    r=one("SELECT * FROM purchase_recharges WHERE uid=? AND ref=? AND state='Awaiting payment'"+lock(),uid(),ref)
+    require(r,'Only pending recharges can be cancelled.')
+    require(not commerce.provider('orders/'+r['provider_order']+'/payments')['items'],'Check payment status before cancelling.')
+    run("UPDATE purchase_recharges SET state='Failed',reason='Cancelled by member',updated=? WHERE ref=?",now(),ref)
+    audit('Cancelled recharge '+ref)
+    return redirect('/recharge')
 
 @recharge.get('/admin/recharge-requests')
 @allowed('owner','finance')
@@ -101,6 +149,9 @@ def check(ref):
     for obj in items:
         require(obj.get('order_id')==order,'Incorrect order.')
         remote_event(obj)
+    state=val('SELECT state FROM purchase_recharges WHERE ref=?',ref)
+    if request.form.get('poll')=='yes':return {'state':state}
+    if state=='Approved' and uid()==r['uid']:return go('/recharge','Recharge successful.')
     return go('/recharge' if uid()==r['uid'] else '/admin/recharge-requests','Checked with Razorpay. Eligible payments are credited automatically.')
 
 @recharge.post('/admin/recharge-requests/<ref>')
@@ -126,3 +177,13 @@ def spend(row):
     audit('Purchase credit spent '+row['ref'])
     notify(uid(),'Purchase confirmed '+row['ref'])
     return redirect('/purchases')
+
+def reconcile_pending():
+    if not enabled():return
+    if pg() and not val('SELECT pg_try_advisory_xact_lock(11904827)'):return
+    for r in rows("""SELECT ref,provider_order FROM purchase_recharges WHERE payment IS NULL AND state IN ('Awaiting payment','Failed')
+                     AND created>? AND updated<? ORDER BY updated LIMIT 10""",now(172800),now(120)):
+        for obj in commerce.provider('orders/'+r['provider_order']+'/payments')['items']:
+            if obj.get('order_id')==r['provider_order']:remote_event(obj)
+        run('UPDATE purchase_recharges SET updated=? WHERE ref=? AND payment IS NULL',now(),r['ref'])
+    db().commit()

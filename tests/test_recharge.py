@@ -30,7 +30,7 @@ class RechargeTests(unittest.TestCase):
         self.event('payment.captured','pay_bad',100,order_id='order_credit',captured=True)
         if paused:os.environ['GROWTH_PURCHASE_WALLET_APPROVED']='no'
         for _ in range(2):self.event('payment.captured','pay_ok',50000,order_id='order_credit',captured=True)
-        self.assertIn(b'Refund required' if paused else b'Approved',self.get('/admin/recharge-requests').data)
+        self.assertIn(b'Refund required' if paused else b'Successful',self.get('/admin/recharge-requests').data)
         with self.app.app_context():self.assertEqual(val('select count(*) from purchase_credit_entries'),0 if paused else 1)
         provider.side_effect=lambda path:dict(items=[]) if path.endswith('/refunds') else dict(id='pay_ok',amount=50000,currency='INR',status='captured',captured=True,amount_refunded=0,order_id='order_credit')
     def test_approve_credit(self,provider):
@@ -61,6 +61,38 @@ class RechargeTests(unittest.TestCase):
         with self.app.app_context():
             self.assertEqual(val('select count(*) from purchase_credit_entries'),0)
             self.assertEqual(val('select state from purchase_recharges'),'Refunded')
+    def test_pending_cancel(self,provider):
+        self.app.config.update(PRODUCTION=True,RZ_ID='rzp_live_fixture')
+        self.as_user(self.buyer)
+        provider.side_effect=lambda path,data=None:dict(data,id='order_cancel') if data else dict(items=[])
+        self.send('/recharge',200,amount=100)
+        with self.app.app_context():ref=val('SELECT ref FROM purchase_recharges')
+        url='/recharge/'+ref
+        self.assertIn(b'Pending',self.get('/recharge').data)
+        self.send(url+'/check',400,razorpay_order_id='order_cancel',razorpay_payment_id='pay_x',razorpay_signature='0'*64)
+        self.send(url+'/cancel')
+        self.assertIn(b'Cancelled',self.get('/recharge').data)
+        self.event('payment.captured','pay_late',10000,order_id='order_cancel',captured=True)
+        with self.app.app_context():self.assertEqual(val('SELECT count(*) FROM purchase_credit_entries'),0)
+
+    def test_pending_reconcile(self,provider):
+        from models import run,db,now
+        from services.recharge import reconcile_pending
+        self.app.config.update(PRODUCTION=True,RZ_ID='rzp_live_fixture')
+        self.as_user(self.buyer)
+        provider.side_effect=lambda path,data=None:dict(data,id='order_new') if data else dict(items=[dict(id='pay_new',order_id='order_new',amount=20000,status='captured',captured=True,currency='INR')])
+        self.send('/recharge',200,amount=200)
+        self.event('payment.failed','pay_try',20000,order_id='order_new')
+        self.assertIn(b'Failed',self.get('/recharge').data)
+        with self.app.app_context():
+            self.assertEqual(val('SELECT count(*) FROM purchase_credit_entries'),0)
+            run('UPDATE purchase_recharges SET updated=?',now(300))
+            db().commit()
+            reconcile_pending()
+            reconcile_pending()
+            self.assertEqual(val('SELECT after_paise FROM credit_snapshots'),20000)
+        self.assertIn(b'Successful',self.get('/wallet').data)
+
     def test_disabled_credit(self,provider):
         self.app.config.update(PRODUCTION=True,RZ_ID='rzp_live_'+'fixture')
         self.as_user(self.buyer)

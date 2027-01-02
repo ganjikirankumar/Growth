@@ -56,6 +56,10 @@ def install(site):
                 if not site.config['LIVE']:tick()
                 with site.app_context():payouts.process()
             except Exception:site.logger.exception('Background update deferred')
+            try:
+                from services.recharge import reconcile_pending
+                with site.app_context():reconcile_pending()
+            except Exception:site.logger.warning('Recharge check deferred')
             threading.Event().wait(300)
     gate=threading.Lock()
     @site.before_request
