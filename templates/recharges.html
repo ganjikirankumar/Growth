@@ -1,8 +1,9 @@
 {% extends 'base.html' %}{% block body %}
 <div class="row split"><h2>{{'Recharge requests' if admin else 'Purchase wallet'}}</h2><a href="{{'/admin' if admin else '/wallet'}}">Back to {{'admin' if admin else 'wallet'}}</a></div>
-{% if not available %}<p class="warn">Recharge unavailable. No new payments are being collected for wallet credit. <a href="/products">Shop products</a></p>{% endif %}
+{% if not available %}<p class="panel">Recharge not enabled</p>{% endif %}
+{% if available or admin or requests or entries or credit %}
 {% if not admin %}<section class="panel stack"><small>Purchase credit</small><h2>{{credit|money}}</h2>
-<p>For product checkout only. No withdrawals, plan payments or transfers. After Razorpay confirms payment, the owner reviews your request before your balance changes.</p>
+{% if available %}<p>For product checkout only. No withdrawals, plan payments or transfers. After Razorpay confirms payment, the owner reviews your request before your balance changes.</p>{% endif %}
 {% if available and g.user.role=='member' %}<form action="/recharge" method="post" class="stack">{{token()}}
 <div class="row buttons">{% for n in [100,500,1000,2000,5000] %}<button type="button" data-amount="{{n}}">₹{{n}}</button>{% endfor %}</div>
 <label>Amount in rupees<input name="amount" type="number" required min="100" max="50000" step="0.01" inputmode="decimal"></label><button>Continue to Razorpay</button></form>{% endif %}</section>{% endif %}
@@ -20,4 +21,5 @@
 {% if admin and r.state in ('Refund required','Partial refund') %}<p>Check the remaining amount in <a href="https://dashboard.razorpay.com/app/payments">Razorpay Payments</a> before issuing a refund. Then check payment status here.</p>{% endif %}
 </article>{% else %}{{empty('No recharge requests yet.')}}{% endfor %}
 {% if not admin %}<h3>Credit activity</h3>{% for e in entries %}<p class="line">{{e.created[:16]}} · {{e.kind}} · {{e.amount|money}} · {{e.ref}}</p>{% else %}{{empty('No purchase credit activity yet.')}}{% endfor %}{% endif %}
+{% endif %}
 {% endblock %}

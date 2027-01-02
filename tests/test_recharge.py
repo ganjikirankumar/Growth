@@ -66,7 +66,10 @@ class RechargeTests(unittest.TestCase):
         self.app.config.update(PRODUCTION=True,RZ_ID='rzp_live_'+'fixture')
         self.as_user(self.buyer)
         with patch.dict(os.environ,GROWTH_PURCHASE_WALLET_APPROVED='no'):
-            self.assertIn(b'Recharge unavailable',self.get('/recharge').data)
+            page=self.get('/recharge').data
+            self.assertIn(b'Recharge not enabled',page)
+            self.assertNotIn(b'Continue to Razorpay',page)
+            self.assertIn(b'Recharge not enabled',self.get('/wallet').data)
             self.send('/recharge',400,amount=500)
             provider.assert_not_called()
 
