@@ -1,0 +1,20 @@
+{% extends 'base.html' %}{% block body %}
+<a href="/admin">Admin dashboard</a><h2>Live sales</h2>
+<p class="warn">Public checkout {{'enabled' if can_pay else 'paused'}}. The guide webhook remains available for previous orders.</p>
+{% if can_check %}<form action="/admin/live-sales/reconcile" method="post">{{token()}}<button>Check latest 100 Razorpay payments</button></form>{% endif %}
+<form class="row filters"><input name="q" placeholder="Search buyer, product, status or ID" value="{{request.args.q}}"><label>From<input type="date" name="start" value="{{request.args.start}}"></label><label>Through<input type="date" name="end" value="{{request.args.end}}"></label><button>Filter</button><button name="export" value="csv">Export CSV</button></form>
+<div class="grid metrics">{% for label,value in [('Verified payments',totals.verified),('Gross sales',totals.gross|money),('Today (IST)',totals.today|money),('Refunds',totals.refunds|money)] %}<div class="metric"><small>{{label}}</small><b>{{value}}</b></div>{% endfor %}</div>
+<div class="row">{% for state in ['pending','paid','failed','cancelled','expired','refunded'] %}<a class="btn plain" href="?q={{state}}">{{state|title}} {{sales|selectattr('state','equalto',state)|list|length}}</a>{% endfor %}</div>
+<p>Dates use verified payment time where available, otherwise order creation. Fees appear only when supplied by Razorpay. Amounts are in INR.</p>
+<div class="scroll"><table><thead><tr><th>Order</th><th>Customer</th><th>Status</th><th>Payment</th><th>Gross</th><th>Refunded</th><th>Fee</th><th>Verified time (IST)</th></tr></thead><tbody>
+{% for r in sales %}<tr><td>{{r.title}}<br>{{r.ref}}<br>{{r.provider_order or ''}}<br>
+{% if r.physical and r.state=='paid' and g.user.role=='owner' %}<a class="btn" href="/admin/fulfil/{{r.ref}}">{{r.stage or 'Arrange shipping'}}</a>{% endif %}
+{% if can_check and r.state in ['pending','failed','paid'] %}{% include 'check_payment.html' %}{% endif %}
+{% if r.state=='paid' and g.user.role=='owner' %}<details><summary>Refund</summary>
+{% if r.refund_reason %}Review requested &middot; {{r.refund_reason}}{% else %}<form method="post" action="/admin/refund-request/{{r.ref}}" class="stack">{{token()}}{{input('reason','Reason')}}{{input('password','Owner password','password')}}<button>Log refund request</button></form>{% endif %}
+<a href="https://dashboard.razorpay.com/app/payments">Issue in Razorpay using {{r.payment}}</a><p>Only a verified processed refund changes this order.</p></details>{% endif %}{{r.created[:16]}}</td><td>{{r.name}}<br>{{r.uid}}<br>{{r.mobile}}</td><td>{{r.state|title}}</td><td>{{r.payment or r.last_failed_id or '-'}}<br>{{r.method or ''}}</td><td>{{r.amount|money}}</td><td>{{r.refunded|money}}</td><td>{{r.fee|money if r.fee!=none else '-'}}</td><td>{{(r.paid_at or '-')[:19]}}</td></tr>{% else %}<tr><td colspan="8">No matching live orders.</td></tr>{% endfor %}</tbody></table></div>
+<h3>Unmatched notifications</h3><p>Check these IDs against Razorpay before contacting the customer or issuing a refund. Access stays locked for unmatched captures.</p>
+{% for r in exceptions %}<div class="line">{{r.created[:16]}} &middot; {{r.kind}} &middot; {{r.payment}} &middot; {{r.amount|money}}</div>{% else %}<p>No events awaiting review.</p>{% endfor %}
+<h3>Merchant settlements</h3><p>Account-wide Razorpay batches, independent of order filters. Processed means a transfer was initiated. Confirm credit against the bank statement using the UTR.</p>
+{% for b in batches %}<div class="panel stack"><b>{{b.id}} &middot; Processed</b>Net transfer {{b.amount|money}} &middot; Fees {{b.fees|money if b.fees!=none else 'unreported'}} &middot; Tax {{b.tax|money if b.tax!=none else 'unreported'}}<small>UTR {{b.utr or 'pending'}} &middot; Received {{b.processed[:19]}} IST</small></div>{% else %}<p>No verified settlement events received.</p>{% endfor %}
+<a href="https://dashboard.razorpay.com/app/settlements">Open Razorpay settlements</a>{% endblock %}

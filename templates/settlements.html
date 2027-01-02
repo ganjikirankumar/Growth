@@ -1,4 +1,4 @@
-{% extends 'base.html' %}{% block body %}
+{% extends 'base.html' %}{% block body %}<p><a class="btn" href="/admin/live-sales">Hosted payment settlements</a></p>{% if public_store() %}<p class="warn">The following records are for sandbox orders only.</p>{% endif %}
 <a href="/admin">Back to admin</a><h2>Merchant settlements</h2>
 <p>{{'Live' if config.LIVE else 'Sandbox'}} · Only matched Growth payments and refunds are included. Processed means sent by Razorpay. Confirm receipt with your bank using the UTR.</p>
 <div class="grid metrics">{% for label,value in [('Captured payments',gross.n),('Gross',gross.gross|money),('Gateway fees',totals.fees|money),('Reported tax',totals.taxes|money),('Full refunds',gross.refunded|money),('Recon refund deductions',totals.deductions|money),('Net processed',totals.net|money),('Processed batches',totals.batches),('Pending or unmatched payments',totals.pending)] %}<div class="metric"><small>{{label}}</small><b>{{value}}</b></div>{% endfor %}</div>

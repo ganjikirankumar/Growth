@@ -44,7 +44,9 @@ def entitled(user):
 
 def download(user):
     if not entitled(user):abort(404)
-    data=guide_bytes()
+    from services.hosted import asset_bytes
+    asset=val("SELECT asset FROM hosted_sales WHERE uid=? AND product=? AND state='paid'",user,GUIDE)
+    data=asset_bytes(asset) if asset else guide_bytes()
     require(data,'Download unavailable. Contact support with your order ID for delivery or a refund.')
     return send_file(io.BytesIO(data),mimetype='application/pdf',as_attachment=True,
                      download_name='Growth-Digital-Gardening-Guide.pdf',conditional=False)

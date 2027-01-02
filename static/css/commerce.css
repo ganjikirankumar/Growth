@@ -1,0 +1,9 @@
+.scroll{max-width:100%;overflow-x:auto;margin:1rem 0;border-radius:14px;border:1px solid #dce7e0;background:#fff}
+.scroll table{width:100%;border-collapse:collapse;font-size:.9rem}
+.scroll td,.scroll th{padding:14px;text-align:left;vertical-align:top;white-space:nowrap;border-bottom:1px solid #e7ede9}
+.scroll th{background:#eff6f2;color:#164b39}
+.scroll td:first-child,.scroll td:nth-child(2){max-width:19rem;min-width:12rem;overflow-wrap:anywhere;white-space:normal}
+.scroll tr:hover{background:#fafcfb}
+.panel code{display:block;background:#eff6f2;padding:12px;border-radius:10px;overflow-wrap:anywhere;letter-spacing:.04em}
+.panel .row>div,.stack,.grid>*{min-width:0}
+@media(max-width:640px){.panel .row{flex-wrap:wrap}.panel .btn,.panel button,.filters>*{max-width:100%;white-space:normal}.panel .stack,.panel input,.panel select{min-width:0;max-width:100%}.panel h3,.panel .pre{overflow-wrap:anywhere}.scroll td,.scroll th{padding:10px}.filters label{width:100%}}

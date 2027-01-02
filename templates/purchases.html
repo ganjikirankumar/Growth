@@ -1,0 +1,15 @@
+{% extends 'base.html' %}{% block body %}
+<h2>My purchases</h2><p>Verified payments and downloads. Times are in India Standard Time.</p>
+{% for r in sales %}<article class="panel stack" style="margin-bottom:1rem;overflow-wrap:anywhere">
+<div class="row"><img src="{{r.image}}" alt="" width="78"><div><small>{{r.created[:16]}} &middot; {{r.ref}}</small><h3>{{r.title}}</h3><b>{{r.amount|money}} &middot; {{r.state|title}}</b></div></div>
+{% if r.payment %}<div>{{r.method or 'Razorpay'}} &middot; {{r.payment}} &middot; Verified {{(r.paid_at or r.updated)[:19]}}</div>
+{% if r.refunded %}<p>Refunded {{r.refunded|money}}</p>{% endif %}
+<div class="row"><a class="btn" href="/purchases/{{r.ref}}/receipt">PDF receipt</a>{% if r.state=='paid' and r.asset %}<a class="btn gold" href="/purchases/{{r.ref}}/download">Download PDF</a>{% endif %}</div>
+{% elif r.state=='pending' %}<p>If already debited, refresh this page and contact support after five minutes. Do not pay again. Unpaid orders expire after 24 hours.</p>
+<div class="row">{% if can_pay and live_listing(r.product,true).page==r.page %}<a class="btn" href="/purchases/{{r.ref}}/resume">Resume unpaid order</a>{% else %}<span>New payments paused.</span>{% endif %}<form method="post" action="/purchases/{{r.ref}}/cancel" data-confirm>{{token()}}<button class="plain">Cancel unpaid order</button></form></div>
+{% else %}{% if r.last_failed_id %}<small>Failed attempt {{r.last_failed_id}} &middot; {{r.method}}</small>{% endif %}<a href="{{'/guide' if r.product=='GDG01' else '/products/'+r.product}}">Return to listing</a>{% endif %}
+{% if r.provider_order %}<small>Razorpay order {{r.provider_order}}</small>{% endif %}
+{% if r.stage %}<h3>{{r.stage}}</h3><p>{{r.courier or ''}} {{r.tracking or ''}}</p>{% for e in r.history %}<small>{{e.created[:16]}} &middot; {{e.stage}}</small>{% endfor %}{% elif not r.asset and r.state=='paid' %}Awaiting dispatch{% endif %}
+{% if can_check and r.state in ['pending','failed','paid'] %}{% include 'check_payment.html' %}{% endif %}
+</article>{% else %}<div class="panel"><p>No live orders yet.</p><a class="btn" href="/guide">Explore the gardening guide</a></div>{% endfor %}
+<p><a href="/support">Payment or download help</a> &middot; <a href="/orders">Other orders</a></p>{% endblock %}

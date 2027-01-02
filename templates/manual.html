@@ -1,0 +1,26 @@
+{% extends 'base.html' %}{% block body %}
+<a href="/admin/withdrawals">Back to withdrawals</a>
+<h2>Manual withdrawal</h2>
+{% if not config.LIVE %}<div class="warn">Simulation only. Use test details and a test reference. Do not transfer real money.</div>{% endif %}
+<div class="grid two"><section class="panel stack">
+<small>{{w.id}} &middot; {{'Approved' if claimed else w.status}}</small><h3>{{person.name}} &middot; {{w.uid}}</h3>
+<div>Requested {{w.amount|money}} &middot; Fee {{w.fee|money}}</div>
+<h3>Net amount {{(w.amount-w.fee)|money}}</h3>
+{% if not valid %}<p class="warn">Eligibility or verification changed. Stop and review before making any payment.</p>
+{% elif not claimed %}<p>{{dest.label}} &middot; Verified</p>
+<p>Reserve this request to see the payment details. Growth will never initiate a transfer.</p>
+<form method="post">{{token()}}<button name="action" value="claim">Approve for manual payment</button></form>
+{% else %}<h3>{{details.name}}</h3>
+{% if dest.kind=='UPI' %}<div>UPI ID <strong>{{details.upi}}</strong></div>
+{% else %}<p>{{details.bank}} &middot; {{details.branch}}</p><div>Account <strong>{{details.account}}</strong></div><div>IFSC <strong>{{details.ifsc}}</strong></div>{% endif %}
+<p>Check the beneficiary name, amount and transfer history first. If a transfer is pending or uncertain, keep the request open. Never send twice.</p>
+{% endif %}</section>
+{% if claimed %}<section class="panel stack">
+<h3>Record the result</h3>
+{% if valid %}<form class="stack" method="post">{{token()}}
+{{input('net','Net amount in INR')}}{{input('reference','Bank UTR or UPI reference')}}{{input('password','Admin password','password')}}
+<label><input type="checkbox" name="confirmed" value="yes" required> {{'I confirmed successful payment in my bank app.' if config.LIVE else 'I am recording a test payment only.'}}</label>
+<button name="action" value="paid">{{'Record manual payment' if config.LIVE else 'Record test payment'}}</button></form>{% endif %}
+<details><summary>Reject unpaid request</summary><form class="stack" method="post">{{token()}}{{input('reason','Reason shown to the member')}}{{input('password','Admin password','password')}}
+<label><input type="checkbox" name="confirmed" value="yes" required> No transfer was sent or is pending.</label><button name="action" value="unpaid">Reject and release hold</button></form></details>
+</section>{% endif %}</div>{% endblock %}

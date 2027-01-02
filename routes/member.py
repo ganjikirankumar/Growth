@@ -72,7 +72,8 @@ def page(section):
             return challenge(g.user['email'],'verification',[uid(),g.user['version'],[kind,label,data]])
         elif section=='withdraw':
             from services.payouts import enabled
-            require(not app.config['LIVE'] or enabled(),'Payout service is not configured.')
+            from services.manual import available
+            require(not app.config['LIVE'] or enabled() or available(),'Payout service is not configured.')
             n=number('amount',int(g.cfg.get('minimum',100))*100,int(g.cfg.get('maximum',25000))*100,100)
             require(n<=summary(uid())['eligible'] and n>int(g.cfg.get('fee',0))*100,'Not enough eligible earnings.')
             return challenge(g.user['email'],'withdrawal',[uid(),g.user['version'],[n,field('destination'),int(g.cfg.get('fee',0))*100]])
@@ -98,8 +99,14 @@ def page(section):
         data['notes']=rows('SELECT * FROM notifications WHERE uid=? OR uid IS NULL ORDER BY created DESC'+(' LIMIT 3' if section=='dashboard' else ''),uid())
     if section in ('profile','verify-account','withdraw'):
         data['checks']=rows('SELECT id,label,status,kind,review FROM verification_requests WHERE uid=? ORDER BY created DESC',uid())
-    queries={'settings':"SELECT event,created FROM login_history WHERE uid=? ORDER BY created DESC LIMIT 30",'deposit':'SELECT d.*,(SELECT id FROM wallet_ledger WHERE ref=d.id AND uid=d.uid) receipt FROM deposits d WHERE uid=? ORDER BY created DESC','withdraw':'SELECT w.*,d.reason FROM withdrawals w LEFT JOIN withdrawal_decisions d ON d.id=w.id WHERE uid=? ORDER BY w.created DESC','support':'SELECT * FROM support_tickets WHERE uid=? ORDER BY created DESC','earnings':'SELECT * FROM commissions WHERE uid=? ORDER BY created DESC','team':"""SELECT u.id,u.status,u.created,coalesce(sum(CASE WHEN c.status<>'Reversed' THEN c.amount ELSE 0 END),0) rewards FROM users u LEFT JOIN orders o ON o.uid=u.id LEFT JOIN commissions c ON c.order_id=o.id AND c.uid=u.sponsor WHERE u.sponsor=? GROUP BY u.id,u.status,u.created ORDER BY u.created DESC"""}
+    queries={'settings':"SELECT event,created FROM login_history WHERE uid=? ORDER BY created DESC LIMIT 30",'deposit':'SELECT d.*,(SELECT id FROM wallet_ledger WHERE ref=d.id AND uid=d.uid) receipt FROM deposits d WHERE uid=? ORDER BY created DESC','withdraw':'SELECT w.*,d.reason,EXISTS(SELECT 1 FROM manual_withdrawals m WHERE m.id=w.id) is_manual FROM withdrawals w LEFT JOIN withdrawal_decisions d ON d.id=w.id WHERE uid=? ORDER BY w.created DESC','support':'SELECT * FROM support_tickets WHERE uid=? ORDER BY created DESC','earnings':'SELECT * FROM commissions WHERE uid=? ORDER BY created DESC','team':"""SELECT u.id,u.status,u.created,coalesce(sum(CASE WHEN c.status<>'Reversed' THEN c.amount ELSE 0 END),0) rewards FROM users u LEFT JOIN orders o ON o.uid=u.id LEFT JOIN commissions c ON c.order_id=o.id AND c.uid=u.sponsor WHERE u.sponsor=? GROUP BY u.id,u.status,u.created ORDER BY u.created DESC"""}
     if section in queries:data['records']=rows(queries[section],uid())
+    from services.manual import available
+    data['manual_mode']=available()
+    if section in ('dashboard','wallet'):
+        data['real_totals']=one("SELECT count(*) n,coalesce(sum(amount-refunded),0) spent FROM hosted_sales WHERE uid=? AND state='paid'",uid())
+    if section=='dashboard':
+        data['downloads']=rows("SELECT title,ref FROM hosted_sales WHERE uid=? AND state='paid' AND asset IS NOT NULL ORDER BY updated DESC",uid())
     return render_template('member.html',**data)
 def confirm(k,data):
     if k=='verification':
@@ -116,7 +123,10 @@ def confirm(k,data):
     wid=new('W')
     post(uid(),-n,'Hold',wid)
     insert('withdrawals',id=wid,uid=uid(),amount=n,fee=fee,destination=dest,status='Pending',created=now())
-    return go('/withdraw','Earnings reserved for review.')
+    for owner in rows("SELECT id FROM users WHERE role='owner' AND status='active' AND id<>?",uid()):
+        notify(owner['id'],'Withdrawal request '+wid+' from '+uid()+' for '+money(n)+'. Review in Admin > Withdrawals.')
+    audit('Withdrawal requested '+wid)
+    return go('/withdraw','Request sent to the admin. Earnings reserved for review.')
 @member.post('/cancel/<wid>')
 @allowed()
 def cancel(wid):
@@ -145,7 +155,7 @@ def ticket(tid):
         else:run("UPDATE support_tickets SET status='Open' WHERE id=?",tid)
         return redirect('/ticket/'+tid)
     return render_template('ticket.html',t=t,staff=staff,messages=rows('SELECT * FROM support_messages WHERE ticket=? ORDER BY created',tid))
-def pdf(title,lines):
+def pdf(title,lines,hosted=False):
     from reportlab.pdfgen.canvas import Canvas
     import textwrap
     out=io.BytesIO()
@@ -155,7 +165,7 @@ def pdf(title,lines):
         c.setFont('Helvetica-Bold',18)
         c.drawString(36,793,'Growth   /   '+title)
         c.setFont('Helvetica',10)
-        c.drawString(36,767,('INR   |   '+now()[:19]+' IST') if app.config['LIVE'] else 'SANDBOX   |   INR   |   '+now()[:19]+' IST   |   No cash value')
+        c.drawString(36,767,('INR   |   '+now()[:19]+' IST') if hosted or app.config['LIVE'] else 'SANDBOX   |   INR   |   '+now()[:19]+' IST   |   No cash value')
         return 732
     y=header()
     for line in lines:

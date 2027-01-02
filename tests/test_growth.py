@@ -393,7 +393,7 @@ class GrowthTests(unittest.TestCase):
         for _ in range(2):
             response=self.c.post('/api/verify-payment',json=dict(data,razorpay_signature=sig))
             self.assertTrue(response.json['success'])
-    @patch.dict(os.environ,GUIDE_MERCHANT_ID='merchant',GUIDE_SALES='enabled',GUIDE_PAGE_ID='pl_test',GUIDE_WEBHOOK_SECRET='x'*48)
+    @patch.dict(os.environ,GROWTH_PUBLIC_CHECKOUT='enabled',GUIDE_MERCHANT_ID='merchant',GUIDE_SALES='enabled',GUIDE_PAGE_ID='pl_test',GUIDE_WEBHOOK_SECRET='x'*48)
     @patch('services.hosted.guide_bytes',return_value=b'pdf')
     @patch('services.guide.guide_bytes',return_value=b'pdf')
     def test_hosted_sale(self,*mocks):
@@ -401,10 +401,10 @@ class GrowthTests(unittest.TestCase):
         self.assertIn(b'Continue to checkout',self.get('/guide').data)
         url='/downloads/gardening-guide'
         self.get(url,404)
-        for _ in range(2):self.send('/guide/order',200)
+        for _ in range(2):self.send('/guide/order',200,quote='19900')
         with self.app.app_context():
-            self.assertEqual(val('SELECT count(*) FROM guide_orders'),1)
-            ref=val('SELECT ref FROM guide_orders')
+            self.assertEqual(val('SELECT count(*) FROM hosted_sales'),1)
+            ref=val('SELECT ref FROM hosted_sales')
         def hook(payload,refund=False,valid=True):
             body=json.dumps(dict(account_id='merchant',event='refund.processed' if refund else 'payment.captured',payload={'refund' if refund else 'payment':dict(entity=payload)})).encode()
             sig=hmac.digest(b'x'*48,body,'sha256').hex() if valid else '0'*64
@@ -428,7 +428,7 @@ class GrowthTests(unittest.TestCase):
         with self.app.app_context():
             self.assertEqual(val('SELECT count(*) FROM wallet_ledger'),0)
             self.assertEqual(val('SELECT count(*) FROM commissions'),0)
-            self.assertEqual(val('SELECT state FROM guide_orders'),'refunded')
+            self.assertEqual(val('SELECT state FROM hosted_sales'),'refunded')
     def test_public_guide_preview(self):
         for path in ('/guide','/products'):
             page=self.get(path).data
@@ -668,3 +668,212 @@ class GrowthTests(unittest.TestCase):
     def test_csrf(self):
         self.app.config['WTF_CSRF_ENABLED']=True
         self.send('/login',400,identity='bad',password='bad')
+    def test_manual_review(self):
+        from models import insert,seal,now
+        with self.app.app_context():
+            post(self.buyer,30000,'Reward','sale')
+            for kind in ('Identity','UPI'):
+                insert('verification_requests',id=kind,uid=self.buyer,kind=kind,status='Verified',payload=seal(dict(name='Test',upi='sample@bank')),created=now())
+            db().commit()
+        for n in range(2):
+            self.as_user(self.buyer)
+            self.send('/withdraw',amount='110',destination='UPI')
+            self.otp()
+            with self.app.app_context():
+                wid=val("SELECT id FROM withdrawals WHERE status='Pending'")
+            url='/admin/withdrawals/'+wid
+            self.get(url,403)
+            self.as_user(self.staff)
+            self.get(url,403)
+            self.as_user(self.owner)
+            self.send('/admin/withdrawals',id=wid,action='Under review')
+            self.assertNotIn(b'sample@bank',self.get(url).data)
+            self.send(url,action='claim')
+            self.send(url,400,action='claim')
+            self.assertIn(b'sample@bank',self.get(url).data)
+            args=dict(action='paid',net='110',confirmed='yes',password=self.pw,reference='123456789012')
+            self.send(url,400,**dict(args,net='99'))
+            self.send(url,400 if n else 302,**args)
+            if n:self.send(url,action='unpaid',password=self.pw,confirmed='yes',reason='No transfer')
+            self.send(url,400,**args)
+        self.as_user(self.buyer)
+        self.assertIn(b'TEST-123456789012',self.get('/withdraw').data)
+        with self.app.app_context():self.assertEqual(summary(self.buyer)['eligible'],19000)
+
+    def event(self,kind,ident,amount=19900,result=204,**attrs):
+        entity,state=kind.split('.')
+        obj=dict(id=ident,amount=amount,currency='INR',status=state)
+        obj.update(attrs)
+        body=json.dumps(dict(account_id='merchant',event=kind,payload={entity:dict(entity=obj)})).encode()
+        sig=hmac.digest(b'x'*48,body,'sha256').hex()
+        self.assertEqual(self.c.post('/webhook/guide',data=body,content_type='application/json',headers={'X-Razorpay-Signature':sig}).status_code,result)
+
+    @patch.dict(os.environ,GROWTH_PUBLIC_CHECKOUT='enabled',GUIDE_MERCHANT_ID='merchant',GUIDE_SALES='enabled',GUIDE_PAGE_ID='pl_test',GUIDE_WEBHOOK_SECRET='x'*48)
+    @patch('services.hosted.guide_bytes',return_value=b'pdf')
+    def test_public_checkout(self,*mocks):
+        from models import now
+        self.app.config.update(PRODUCTION=True)
+        for who in (self.buyer,self.sponsor):
+            self.as_user(who)
+            self.assertNotIn(b'test checkout',self.get('/cart').data)
+            self.send('/cart/GR001',400,quantity=1)
+            self.send('/buy/GR001',400)
+            self.send('/guide/order',400,quote='100')
+            self.assertIn(b'growth_order_reference=',self.send('/guide/order',200,quote='19900').data)
+        with self.app.app_context():
+            a,b=[r['ref'] for r in rows('SELECT ref FROM hosted_sales ORDER BY created')]
+        self.assertNotEqual(a,b)
+        self.send('/purchases/'+a+'/cancel',400)
+        self.send('/purchases/'+b+'/cancel')
+        self.event('payment.captured','pay_late',captured=True,notes=dict(growth_order_reference=b))
+        self.send('/guide/order',200,quote='19900')
+        with self.app.app_context():
+            run("UPDATE hosted_sales SET created=? WHERE uid=? AND state='pending'",now(90000),self.sponsor)
+            db().commit()
+        self.assertIn(b'Expired',self.get('/purchases').data)
+        self.as_user(self.buyer)
+        notes=dict(growth_order_reference=a)
+        self.event('payment.captured','pay_bad',captured=False,notes=notes,result=400)
+        self.event('payment.captured','pay_badpage',payment_page_id='pl_other',captured=True,notes=notes)
+        self.event('payment.failed','pay_first',notes=notes)
+        self.assertIn(b'pay_first',self.get('/purchases').data)
+        self.event('payment.captured','pay_second',method='upi',fee=120,captured=True,notes=notes)
+        self.event('payment.captured','pay_extra',method='upi',captured=True,notes=notes)
+        url='/purchases/'+a
+        self.assertTrue(self.get(url+'/receipt').data.startswith(b'%PDF'))
+        self.assertIn(b'Paid',self.get('/purchases').data)
+        self.get('/admin/live-sales',403)
+        self.as_user(self.sponsor)
+        self.get(url+'/receipt',404)
+        self.get(url+'/download',404)
+        for _ in range(2):
+            self.event('refund.processed','rfnd_A',9900,payment_id='pay_second')
+            self.event('settlement.processed','setl_A',19780,fees=120,tax=15,utr='012345')
+        self.as_user(self.staff)
+        self.assertIn(b'setl_A',self.get('/admin/live-sales').data)
+        self.assertIn(b'pay_second',self.get('/admin/live-sales?q=second&export=csv').data)
+        self.assertNotIn(b'pay_second',self.get('/admin/live-sales?end=2000-01-01&export=csv').data)
+        self.as_user(self.buyer)
+        self.get(url+'/download')
+        self.event('refund.processed','rfnd_B',10000,payment_id='pay_second')
+        self.get(url+'/download',404)
+        with self.app.app_context():
+            self.assertEqual(val('SELECT count(*) FROM merchant_batches'),1)
+            self.assertEqual(val("SELECT count(*) FROM guide_events WHERE outcome='review'"),3)
+            self.assertEqual(val("SELECT count(*) FROM wallet_ledger"),0)
+
+    @patch.dict(os.environ,GROWTH_PUBLIC_CHECKOUT='enabled',GUIDE_MERCHANT_ID='merchant',GUIDE_SALES='enabled',GUIDE_WEBHOOK_SECRET='x'*48)
+    def test_product_file_and_early_refund(self):
+        self.as_user(self.owner)
+        with self.app.app_context():
+            from models import insert
+            item=one("SELECT * FROM products WHERE id='GR001'")
+            item.update(id='P01',name='PDF',price=25000,mrp=25000)
+            insert('products',**item)
+            insert('product_images',id='I01',product='P01',url='/static/images/1.webp')
+            db().commit()
+        path='/admin/hosted/P01'
+        opts=dict(kind='digital',price='250',page='pl_fixedpage',approved='yes')
+        self.send(path,400,**dict(opts,price='249'))
+        def publish(version):
+            self.send(path,**opts,file=(io.BytesIO(b'%PDF-1.4 '+version+b' %%EOF'),'document.pdf'))
+        publish(b'original')
+        self.as_user(self.buyer)
+        self.send(path,403,action='disable')
+        self.send('/buy/P01',200,quote='25000')
+        with self.app.app_context():ref=val('SELECT ref FROM hosted_sales')
+        self.as_user(self.owner)
+        publish(b'new')
+        self.send(path,action='disable')
+        self.event('refund.processed','rfnd_first',100,payment_id='pay_doc')
+        self.event('payment.captured','pay_doc',25000,notes=dict(growth_order_reference=ref),captured=True,amount_refunded=100)
+        self.as_user(self.buyer)
+        self.assertIn(b'original',self.get('/purchases/'+ref+'/download').data)
+        self.send('/buy/P01',400)
+
+    @patch.dict(os.environ,GROWTH_PUBLIC_CHECKOUT='enabled',GUIDE_MERCHANT_ID='merchant',GUIDE_SALES='enabled',GUIDE_WEBHOOK_SECRET='x'*48)
+    @patch('services.commerce.provider')
+    def test_standard_shipping(self,provider):
+        from models import insert
+        self.app.config.update(RZ_ID='rzp_live_'+'fixture',RZ_SECRET='fixture')
+        with self.app.app_context():
+            p=one("SELECT * FROM products WHERE id='GR001'")
+            p.update(id='P02',stock=1)
+            insert('products',**p)
+            insert('product_images',id='I2',product='P02',url='/static/images/2.webp')
+            db().commit()
+        self.as_user(self.owner)
+        self.send('/admin/hosted/P02',kind='physical',price='89',mode='standard',approved='yes')
+        self.as_user(self.buyer)
+        details=dict(quote='8900',recipient='Buyer',mobile='9123456782',pin='524001',street='Test street',city='Nellore',district='Nellore',state='AP')
+        self.send('/buy/P02',400,**dict(details,pin='0'))
+        provider.side_effect=lambda path,data: dict(data,id='order_abc')
+        response=self.send('/buy/P02',200,**details)
+        self.assertIn(b'order_abc',response.data)
+        with self.app.app_context():
+            ref=val('SELECT ref FROM hosted_sales')
+        url='/purchases/'+ref
+        self.get(url+'/resume')
+        self.assertEqual(provider.call_count,1)
+        self.as_user(self.sponsor)
+        self.send('/buy/P02',400,**details)
+        self.send(url+'/check',400)
+        self.as_user(self.buyer)
+        sig=hmac.digest(b'fixture',b'order_abc|pay_captured','sha256').hex()
+        fields=dict(razorpay_payment_id='pay_captured',razorpay_order_id='order_abc',razorpay_signature=sig)
+        self.send(url+'/verify',400,**dict(fields,razorpay_signature='0'*64))
+        provider.side_effect=None
+        obj=dict(id='pay_captured',order_id='order_abc',amount=8900,method='upi',currency='INR',status='captured',captured=True)
+        provider.return_value=dict(obj,status='authorized',captured=False)
+        self.send(url+'/verify',**fields)
+        self.get(url+'/receipt',404)
+        provider.return_value=obj
+        self.send(url+'/verify',**fields)
+        self.event('payment.captured','pay_captured',8900,order_id='order_abc',captured=True)
+        self.get(url+'/receipt')
+        shipping='/admin/fulfil/'+ref
+        self.get(shipping,403)
+        self.as_user(self.owner)
+        self.get('/admin/live-sales')
+        self.assertIn(b'Test street',self.get(shipping).data)
+        self.send(shipping,400,stage='Delivered')
+        for stage in ('Packing','Shipped','Out for delivery','Delivered'):
+            self.send(shipping,stage=stage,courier='Test courier',tracking='TEST112')
+        self.send('/admin/refund-request/'+ref,reason='Returned',password=self.pw)
+        self.as_user(self.buyer)
+        self.assertIn(b'TEST112',self.get('/purchases').data)
+        self.event('refund.processed','rfnd_test',8900,payment_id='pay_captured')
+        self.assertIn(b'Refunded',self.get('/purchases').data)
+        with self.app.app_context():self.assertEqual(val('SELECT count(*) FROM wallet_ledger'),0)
+
+    @patch.dict(os.environ,GROWTH_PUBLIC_CHECKOUT='',GUIDE_MERCHANT_ID='merchant',GUIDE_SALES='enabled',GUIDE_PAGE_ID='pl_page',GUIDE_WEBHOOK_SECRET='x'*48)
+    @patch('services.hosted.guide_bytes',return_value=b'pdf')
+    @patch('services.commerce.provider')
+    def test_paused_store(self,provider,*mocks):
+        from models import insert,now
+        self.app.config.update(PRODUCTION=True,RZ_ID='rzp_live_'+'fixture')
+        self.as_user(self.buyer)
+        self.send('/guide/order',400,quote='19900')
+        self.assertNotIn(b'Continue to checkout',self.get('/guide').data)
+        ref='G'+'A'*24
+        with self.app.app_context():
+            insert('guide_orders',ref=ref,uid=self.buyer,created=now(),state='pending',amount=19900,updated=now())
+            init_schema()
+            init_schema()
+            self.assertEqual(val('SELECT count(*) FROM hosted_sales'),1)
+        url='/purchases/'+ref
+        self.get(url+'/resume',400)
+        provider.return_value=dict(id='pay_historical',currency='INR',amount=19900,status='captured',captured=True,notes=dict(growth_order_reference=ref))
+        obj=provider.return_value
+        self.send('/admin/live-sales/reconcile',403)
+        provider.return_value={'items':[dict(obj,id='pay_previous',status='failed',captured=False)]}
+        self.as_user(self.owner)
+        self.send('/admin/live-sales/reconcile')
+        with self.app.app_context():self.assertEqual(val('SELECT state FROM hosted_sales'),'failed')
+        self.as_user(self.buyer)
+        provider.return_value=obj
+        self.send(url+'/check',payment='pay_historical')
+        self.get(url+'/download')
+        self.event('refund.processed','rfnd_end',19900,payment_id='pay_historical')
+        self.get(url+'/download',404)
+

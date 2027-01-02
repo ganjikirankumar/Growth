@@ -8,7 +8,8 @@ from routes.shop import shop
 from routes.member import member
 from routes.admin import admin
 from services.payments import payments
-from services.hosted import hosted,page as guide_page
+from services.commerce import commerce,opened,probe,credentials
+from services.hosted import hosted,page as guide_page,listing,public_store
 from services import payouts,simulation
 from routes.plans import plans
 from routes.settlements import reports
@@ -17,9 +18,9 @@ def create_app(overrides=None):
     site=Flask(__name__)
     site.config.from_object(Config)
     if overrides:site.config.update(overrides)
-    for blueprint in (auth,mobile_auth,shop,member,admin,hosted,payments,plans,reports):site.register_blueprint(blueprint)
+    for blueprint in (auth,mobile_auth,shop,member,admin,hosted,commerce,payments,plans,reports):site.register_blueprint(blueprint)
     site.jinja_env.filters['money']=money
-    site.jinja_env.globals.update(guide_page=guide_page,auto_payout=payouts.automatic,wallet_enabled=wallet_enabled,gateway=gateway,payouts_enabled=payouts.enabled)
+    site.jinja_env.globals.update(live_listing=listing,public_store=public_store,guide_page=guide_page,auto_payout=payouts.automatic,wallet_enabled=wallet_enabled,gateway=gateway,payouts_enabled=payouts.enabled)
     if site.config['LIVE']:
         if not (site.config['PRODUCTION'] and site.config['RZ_ID'].startswith('rzp_live_') and site.config['RZ_SECRET'] and site.config['RZ_HOOK'] and os.getenv('GROWTH_MERCHANT_APPROVED')=='yes' and os.getenv('RESEND_API_KEY') and os.getenv('SMTP_FROM')):
             raise RuntimeError('Live checkout requires merchant approval, production settings, email and live payment credentials.')
@@ -53,7 +54,7 @@ def create_app(overrides=None):
     csrf.init_app(site)
     @site.before_request
     def limit_auth():
-        if request.method!='POST' or request.blueprint not in ('auth','mobile_auth') or request.endpoint=='auth.logout':return
+        if request.method!='POST' or (request.blueprint not in ('auth','mobile_auth') and request.endpoint not in ('admin.manual_request','commerce.reconcile','commerce.recent','commerce.refund_request')) or request.endpoint=='auth.logout':return
         from routes.auth import history
         action=request.endpoint
         limit=60 if action=='mobile_auth.check_referral' else 8 if action in ('mobile_auth.register','mobile_auth.recovery') else 30
@@ -91,11 +92,11 @@ def create_app(overrides=None):
         return render_template('message.html',title='Please check your details',message=str(e)),400
     @site.get('/health')
     def health():
-        return {'status':'online','mode':'live' if site.config['LIVE'] else 'sandbox'}
+        return {'status':'online','mode':'live' if site.config['LIVE'] else 'sandbox','hosted_products':opened() and os.getenv('GUIDE_SALES')=='enabled'}
     @site.get('/health/db')
     def db_health():
         one("SELECT id FROM users LIMIT 1")
-        return {'database':'ready'}
+        return {'database':'ready','store_api':'verified' if credentials() and probe() else 'unavailable','checkout':'enabled' if opened() else 'closed'}
     @site.get('/sw.js')
     def worker():return send_from_directory('static','sw.js')
     @site.get('/media/<mid>')

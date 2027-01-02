@@ -10,8 +10,11 @@ class GatewayError(Problem):
         self.status=status
         super().__init__('Gateway authentication failed.' if status==401 else 'Gateway unavailable. Check payment status before retrying.')
 
-def api(path,data=None):
-    require(gateway(),'Payment gateway is not configured.')
+def api(path,data=None,store=False):
+    if store:
+        from services.commerce import credentials
+        require(credentials() and (path=='orders' or data is None),'Live product API unavailable.')
+    else:require(gateway(),'Payment gateway is not configured.')
     if path=='orders':
         try:
             import razorpay

@@ -1,10 +1,20 @@
 from flask import Blueprint
 from models import *
 from services.payments import start
+from services.hosted import public_store
 from services.guide import REFUND,TITLE,GUIDE,PRICE,guide_bytes,entitled,download
 
 shop=Blueprint('shop',__name__)
-policies={'About':'Growth brings seeds, plants and garden tools together in one shop. Members can share product referrals and follow eligible orders.','Terms':'This sandbox accepts test orders only. Do not send funds or enter real identity information. Use one account and keep sign-in codes private.','Privacy':'Growth stores your account, address, device request history and order records for service and security. Contact support for access, correction or deletion requests.','Refund':'Open a support ticket with your order ID. Eligible full refunds go back to the original payment method after review.','Shipping':'See the dispatch estimate on each listing. This sandbox does not ship orders.','Cancellation':'Request cancellation through Support before dispatch. A captured payment requires a verified refund.','Commission':'Only eligible product purchases can qualify. Discounts reduce the eligible amount. Delivery and approval are required. Refunds reverse rewards. Joining and deposits earn nothing.','Withdrawal':'Only cleared sales earnings may be requested. Identity and destination checks apply. No real money leaves this sandbox.','Risk disclosures':'Growth offers no investments, interest or guaranteed income. Test amounts have no monetary value.','Contact':'Sign in and open a support ticket for order or account assistance.'}
+policies={'About': 'Growth is operated by Ganji Kiran Kumar in Nellore, Andhra Pradesh, India. We publish an English digital gardening guide for home growers. Listings marked as samples are for browsing only.',
+    'Terms': 'Growth is operated by Ganji Kiran Kumar in Nellore, Andhra Pradesh, India. Use your own account and keep your sign-in details private. Check the listing price in INR and the order reference before paying on Razorpay. Each guide purchase provides personal access through the purchasing account. Do not redistribute the PDF. Sample products, plan projections and simulated balances have no cash value.',
+    'Privacy': 'Growth stores account and contact details, referrals, order history, support messages and security logs to provide access, deliver purchases, resolve disputes and protect accounts. Session cookies keep you signed in. Razorpay handles checkout and shares payment identifiers, amount, method and status for verification and refunds. Growth does not ask for your UPI PIN or store full card numbers. Hosting and database providers process service records. We retain records for service, security and applicable accounting obligations. Contact support for access, correction or deletion requests.',
+    'Refund': 'We offer refunds for duplicate payments, failed delivery or defective files. Contact support with the order reference and Razorpay payment ID. We check the payment and delivery records and send eligible refunds to the original payment method through Razorpay. Bank processing time can vary. A full refund ends download access. Applicable consumer rights are unaffected.',
+    'Shipping': 'Digital product delivery. The gardening guide is an English PDF. There is no shipping fee or physical shipment. Sign in and open My purchases to download within five minutes of verified payment. You can return to download again. If the link is missing after five minutes, contact support with your order and payment IDs before paying again. Sample items do not ship.',
+    'Cancellation': 'Cancel an unpaid order under My purchases before paying. Unpaid references expire after 24 hours. If debited, do not pay again or cancel the order. Contact support with the reference. Captured payments follow our refund policy.',
+    'Commission': 'The gardening guide awards no cash commission. Joining, referrals alone, top-ups and simulated plans do not generate cash earnings.',
+    'Withdrawal': 'Real withdrawals are closed. Only verified eligible sales earnings can qualify when enabled. Top-ups and simulated plan credits cannot be withdrawn. Never transfer money against a simulation.',
+    'Risk disclosures': 'Growth offers no investments, interest or guaranteed income. Test amounts have no monetary value.',
+    'Contact': 'For help, email growthcustomersupport@gmail.com or call +91 8114633216. Sign in to open a support ticket. Never share passwords or OTPs.'}
 @shop.get('/downloads/gardening-guide')
 @allowed()
 def guide_download():
@@ -16,12 +26,12 @@ def home():
 @shop.get('/info/<name>')
 def info(name):
     if name not in policies:abort(404)
-    return render_template('message.html',title=name,message=g.cfg.get(name) or policies[name])
+    return render_template('message.html',title='Digital Product Delivery' if name=='Shipping' else name,message=('Growth is operated by Ganji Kiran Kumar in Nellore, Andhra Pradesh, India.\n\n' if name=='Contact' else '')+(g.cfg.get(name) or policies[name])+('\n\nSupport at growthcustomersupport@gmail.com or +91 8114633216.' if name in ('Privacy','Refund','Shipping','Cancellation','Terms') else ''))
 @shop.get('/guide')
 def guide_preview():
     if app.config['LIVE'] and gateway() and val('SELECT published FROM products WHERE id=?',GUIDE) and guide_bytes():
         return redirect('/products/'+GUIDE)
-    return render_template('shop.html',guide_only=True,guide_title=TITLE,guide_price=PRICE,guide_refund=REFUND)
+    return render_template('shop.html',guide_only=True,guide_title=TITLE,guide_price=val("SELECT price FROM hosted_catalog WHERE product=?",GUIDE) or PRICE,guide_refund=REFUND)
 
 @shop.get('/products')
 def catalog():
@@ -29,7 +39,7 @@ def catalog():
     cat=request.args.get('category','')
     items=[p for p in products() if term in (p['name']+' '+p['spec']).lower() and (not cat or cat==p['category'])]
     if request.args.get('sort')=='price':items.sort(key=lambda p:p['price'])
-    return render_template('shop.html',items=items,guide_preview=not term and not cat and not any(i["id"]==GUIDE for i in items),guide_title=TITLE,guide_price=PRICE,guide_refund=REFUND,cats=rows('SELECT * FROM product_categories ORDER BY name'))
+    return render_template('shop.html',items=items,guide_preview=not term and not cat and not any(i["id"]==GUIDE for i in items),guide_title=TITLE,guide_price=val("SELECT price FROM hosted_catalog WHERE product=?",GUIDE) or PRICE,guide_refund=REFUND,cats=rows('SELECT * FROM product_categories ORDER BY name'))
 @shop.get('/products/<pid>')
 def detail(pid):
     p=one('SELECT * FROM products WHERE id=? AND published=1',pid)
@@ -40,6 +50,7 @@ def detail(pid):
 def change(pid):
     if 'remove' in request.form:run('DELETE FROM cart_items WHERE product=? AND uid=?',pid,uid())
     else:
+        require(not public_store(),'Use the approved checkout on the product listing.')
         product=one('SELECT * FROM products WHERE id=? AND published=1'+lock(),pid)
         n=number('quantity',1,99)
         if 'set' not in request.form:n+=val('SELECT quantity FROM cart_items WHERE uid=? AND product=?',uid(),pid)
@@ -67,6 +78,7 @@ def cart():
     fee=0 if digital or subtotal>=99900 or not subtotal else 4900
     total=subtotal-discount+fee
     if 'checkout' in request.form:
+        require(not public_store(),'Checkout is unavailable for sample items.')
         require(items and all(i['published'] and i['stock']>=i['quantity'] for i in items),'Some products are unavailable.')
         require(str(total)==field('quote'),'Prices changed. Review your cart.')
         method=field('method')

@@ -42,7 +42,7 @@ def lock():
 def insert(table,**fields):
     run("INSERT INTO "+table+" ("+",".join(fields)+") VALUES ("+",".join('?' for _ in fields)+")",*fields.values())
 def init_schema():
-    sql=(ROOT/'migrations/schema.sql').read_text()+'\n'+(ROOT/'migrations/upgrade.sql').read_text()+'\n'+(ROOT/'migrations/mobile.sql').read_text()+'\n'+(ROOT/'migrations/guide.sql').read_text()
+    sql=(ROOT/'migrations/schema.sql').read_text()+'\n'+(ROOT/'migrations/upgrade.sql').read_text()+'\n'+(ROOT/'migrations/mobile.sql').read_text()+'\n'+(ROOT/'migrations/guide.sql').read_text()+'\n'+(ROOT/'migrations/manual.sql').read_text()+'\n'+(ROOT/'migrations/sales.sql').read_text(encoding='utf-8-sig')+'\n'+(ROOT/'migrations/fulfilment.sql').read_text(encoding='utf-8-sig')
     if pg():
         db().execute(sql.replace('VIEW IF NOT EXISTS','OR REPLACE VIEW'))
         db().execute((ROOT/'migrations/postgres.sql').read_text())
@@ -124,8 +124,10 @@ def settings():
 def save_setting(name,value):
     run('INSERT INTO website_settings(name,value) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value',name,value)
 def wallet_enabled():
+    if app.config['PRODUCTION'] and not app.config['LIVE']:return False
     return not app.config['LIVE'] or os.getenv('GROWTH_PURCHASE_WALLET_APPROVED')=='yes'
 def gateway():
+    if app.config['PRODUCTION'] and not app.config['LIVE']:return False
     prefix='rzp_live_' if app.config['LIVE'] else 'rzp_test_'
     return bool(app.config['RZ_ID'].startswith(prefix) and app.config['RZ_SECRET'] and (not app.config['LIVE'] or app.config['RZ_HOOK']) and g.cfg.get('gateway','on')=='on')
 def go(path,msg):

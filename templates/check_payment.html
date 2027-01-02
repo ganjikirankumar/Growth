@@ -1,0 +1,1 @@
+<form class="stack" method="post" action="/purchases/{{r.ref}}/check">{{token()}}{% if not r.provider_order and not r.payment %}<label>Razorpay payment ID if debited<input name="payment" required pattern="pay_[A-Za-z0-9]+" placeholder="pay_..."></label>{% endif %}<button class="plain">Check payment status</button></form>

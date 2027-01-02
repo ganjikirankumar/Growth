@@ -34,10 +34,11 @@ class Config:
     SESSION_REFRESH_EACH_REQUEST=False
     MAX_CONTENT_LENGTH=5*1024*1024
     WTF_CSRF_TIME_LIMIT=7200
-    RZ_ID=os.getenv('RAZORPAY_KEY_ID','')
-    RZ_SECRET=os.getenv('RAZORPAY_KEY_SECRET','')
+    RZ_ID=os.getenv('RAZORPAY_LIVE_KEY_ID') or os.getenv('RAZORPAY_KEY_ID','')
+    RZ_SECRET=os.getenv('RAZORPAY_LIVE_KEY_SECRET') if os.getenv('RAZORPAY_LIVE_KEY_ID') else os.getenv('RAZORPAY_KEY_SECRET','')
     RZ_HOOK=os.getenv('RAZORPAY_WEBHOOK_SECRET','')
     LIVE=os.getenv('GROWTH_PAYMENTS')=='live'
+    MANUAL_EARNINGS_APPROVED=os.getenv('GROWTH_MANUAL_EARNINGS_APPROVED')=='yes'
     AUTO_PAYOUT=os.getenv('GROWTH_AUTO_PAYOUT')=='yes'
     X_ACCOUNT=os.getenv('RAZORPAYX_ACCOUNT_NUMBER','')
     X_ID=os.getenv('RAZORPAYX_KEY_ID','')

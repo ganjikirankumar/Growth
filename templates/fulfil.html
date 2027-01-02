@@ -1,0 +1,5 @@
+{% extends 'base.html' %}{% block body %}
+<a href="/admin/live-sales">Back to sales</a><article class="panel stack narrow"><small>{{sale.ref}} &middot; Paid {{sale.amount|money}}</small>
+<h2>{{sale.title}}</h2><p>{{destination}}</p><h3>{{shipment.stage or 'Awaiting dispatch'}}</h3><p>{{shipment.courier or ''}} {{shipment.tracking or ''}}</p>
+{% if options %}<form class="stack" method="post">{{token()}}{{select('stage',options)}}{% if 'Shipped' in options %}{{input('courier','Courier')}}{{input('tracking','Tracking number')}}{% endif %}
+<p>Confirm the actual shipping stage. This update appears in the customer account.</p><button>Update shipment</button></form>{% endif %}</article>{% endblock %}

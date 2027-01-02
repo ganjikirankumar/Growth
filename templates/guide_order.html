@@ -1,10 +1,14 @@
 {% extends 'base.html' %}{% block body %}
-<section class="panel stack">
-<h2>Growth Digital Gardening Guide</h2>
-<p>One English PDF, 10 pages. One-time payment of <strong>&#8377;199</strong> through Razorpay. No shipping fee.</p>
-<p>Check that the Growth Order Reference below appears on Razorpay. Keep it unchanged so we can match the payment to your account.</p>
-<code style="overflow-wrap:anywhere">{{reference}}</code><button type="button" data-copy="{{reference}}">Copy reference</button>
-<a class="btn" href="{{url}}" rel="noreferrer">Pay &#8377;199 on Razorpay</a>
-<p>Already paid? Do not pay again. Check your dashboard for the PDF. If it is missing after five minutes, contact support with this reference and your payment ID.</p>
-<a href="/dashboard">Open dashboard</a><a href="/info/Contact">Contact support</a>
-</section>{% endblock %}
+<section class="panel narrow stack" style="overflow-wrap:anywhere"><small>SECURE CHECKOUT &middot; INR</small>
+<div class="row"><img src="{{sale.image}}" width="80" alt=""><h3>{{sale.title}}</h3></div>
+<p>One item &middot; {{'PDF download, no shipping fee' if sale.asset else 'Delivery included'}} &middot; <strong>{{sale.amount|money}}</strong></p>
+<small>Growth order reference</small><code>{{reference}}</code><button type="button" class="plain" data-copy="{{reference}}">Copy reference</button>
+<p>Keep the order reference unchanged. Check the amount and merchant on Razorpay. Only use the QR shown by Razorpay for this checkout. If a QR expires, reopen the unpaid order and use a fresh code.</p>
+{% if provider_order %}
+<form id="store-checkout" action="/purchases/{{reference}}/verify" method="post" data-key="{{key}}" data-order="{{provider_order}}" data-amount="{{sale.amount}}">{{token()}}
+<button type="button" id="store-pay">Pay {{sale.amount|money}} on Razorpay</button>
+<p role="status" aria-live="polite" id="store-message"></p></form>
+<script defer src="https://checkout.razorpay.com/v1/checkout.js"></script><script defer src="/static/js/store.js"></script>
+{% else %}<a class="btn" href="{{url}}"  rel="noreferrer">Pay {{sale.amount|money}} on Razorpay</a>{% endif %}
+<p>Already debited? Do not pay twice. Check My purchases. Contact support with both IDs if confirmation takes more than five minutes.</p>
+<a href="/purchases">My purchases</a><a href="/info/Contact">Contact support</a></section>{% endblock %}

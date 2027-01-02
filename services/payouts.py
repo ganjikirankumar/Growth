@@ -27,6 +27,7 @@ def fetch(path,body=None,key=None):
 def reconcile(wid,pid):
     require(re.fullmatch('pout_[A-Za-z0-9]+',pid),'Invalid payout reference.')
     w=one('SELECT * FROM withdrawals WHERE id=?'+lock(),wid)
+    require(not one('SELECT id FROM manual_withdrawals WHERE id=?',wid),'This request is handled manually.')
     require(w and w['status'] in ('Approved','Processing','Completed','Reversed','Failed'),'Request has not been approved.')
     require(not w['reference'] or w['reference']==pid,'Another transfer is linked.')
     if w['status'] in ('Reversed','Failed'):return

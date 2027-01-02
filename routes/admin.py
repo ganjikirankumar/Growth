@@ -3,7 +3,7 @@ from flask import Blueprint,Response
 from models import *
 from routes.shop import policies
 from routes.member import pdf
-from services import payments
+from services import payments,manual
 from services.payments import sync,reconcile,restore
 
 admin=Blueprint('admin',__name__)
@@ -50,6 +50,7 @@ def edit_product():
     else:
         pid=new('P')
         insert('products',id=pid,**data,created=now())
+    if pid:run("UPDATE hosted_catalog SET active=0 WHERE product=? AND price<>?",pid,data['price'])
     files=[f for f in request.files.getlist('images') if f]
     if files:
         run('DELETE FROM product_images WHERE product=?',pid)
@@ -96,6 +97,7 @@ def act(tab):
         require(w and w['uid']!=uid(),'Independent review required.')
         payouts.reconcile(rid,w['reference'] or field('payout_id'))
     elif tab=='withdrawals':
+        if action=='Approved':require(not manual.available(),'Use the owner manual review screen.')
         w=one('SELECT * FROM withdrawals WHERE id=?'+lock(),rid)
         require(w and uid()!=w['uid'] and action in {'Pending':['Under review','Rejected'],'Under review':['Approved','Rejected'],'Approved':['Rejected']}.get(w['status'],[]),'Invalid review.')
         if action=='Approved':
@@ -187,6 +189,11 @@ def stats():
         out['Pending plans']=val("SELECT count(*) FROM activations WHERE status='Pending'")
     out['Negative wallets']=val('SELECT count(*) FROM wallets WHERE balance<0')
     return out
+@admin.route('/admin/withdrawals/<wid>',methods=['GET','POST'])
+@allowed('owner')
+def manual_request(wid):
+    return manual.review(wid)
+
 @admin.route('/admin',defaults={'tab':'overview'})
 @admin.route('/admin/<tab>',methods=['GET','POST'])
 @allowed('owner','finance','manager','support')
@@ -199,10 +206,18 @@ def panel(tab):
     if request.method=='POST':
         act(tab)
         return go('/admin/'+tab,'Saved and recorded in the audit log.')
-    data=dict(tab=tab,tabs=tabs,policies=policies)
+    data=dict(tab=tab,tabs=tabs,policies=policies,manual_mode=manual.available())
     if tab=='overview' and role in ('finance','owner'):
         data.update(stats=stats(),daily=rows(queries['sales']+' LIMIT 30')[::-1],activity=rows('SELECT * FROM audit_logs ORDER BY created DESC LIMIT 10'),growth=rows('SELECT substr(created,1,10) AS day,count(*) AS members FROM users GROUP BY substr(created,1,10) ORDER BY day DESC LIMIT 30')[::-1])
     if tab=='products':
+        from services.hosted import GUIDE,TITLE,SAMPLES
+        listing=one('SELECT * FROM hosted_catalog WHERE product=?',GUIDE)
+        listing['page']=listing.get('page') or os.getenv('GUIDE_PAGE_ID','')
+        data['listings']=[dict(id=GUIDE,name=TITLE,price=listing['price'],mapping=listing)]
+        for item in rows('SELECT id,name,price FROM products ORDER BY created DESC'):
+            if item['id'] not in SAMPLES and item['id']!=GUIDE:
+                item['mapping']=one('SELECT * FROM hosted_catalog WHERE product=?',item['id'])
+                data['listings'].append(item)
         data.update(cats=rows('SELECT * FROM product_categories'),p=one('SELECT * FROM products WHERE id=?',request.args.get('edit','')))
     if tab in queries:
         records=rows(queries[tab]+(' ORDER BY created DESC' if tab not in ('categories','coupons','sales') else ''))
@@ -210,7 +225,11 @@ def panel(tab):
             if tab=='recovery':
                 import time
                 if r.pop('expires')<=time.time() and r['status'] in ('Pending','Approved'):r['status']='Expired'
-            if tab=='withdrawals':r['reason']=val('SELECT reason FROM withdrawal_decisions WHERE id=?',r['id']) or ''
+            if tab=='withdrawals':
+                r['net']=r['amount']-r['fee']
+                if one('SELECT id FROM manual_withdrawals WHERE id=?',r['id']):
+                    r['status']={'Processing':'Approved','Completed':'Paid'}.get(r['status'],r['status'])
+                r['reason']=val('SELECT reason FROM withdrawal_decisions WHERE id=?',r['id']) or ''
             if tab=='commissions':r['flag']=val('SELECT reason FROM referral_reviews WHERE order_id=?',r['order_id']) or ''
             if tab=='verification':
                 detail=unseal(val('SELECT payload FROM verification_requests WHERE id=?',r['id']))

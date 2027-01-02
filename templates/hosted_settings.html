@@ -1,0 +1,13 @@
+<section class="panel stack"><h3>Hosted payment pages</h3>
+<p>Standard Checkout creates a fixed amount order on the server. For hosted checkout, use one live Razorpay Payment Page per approved product and price. Set a fixed INR amount including all charges. Require the alphanumeric field <strong>Growth Order Reference</strong>. Enter the page ID from the long URL. Disable the old page on Razorpay before replacing it.</p>
+{% for item in listings %}{% set h=item.mapping %}<details><summary>{{item.name}} &middot; {{item.price|money}} &middot; {{'Available' if live_listing(item.id) else 'Closed'}}</summary>
+<form class="stack" method="post" action="/admin/hosted/{{item.id}}" enctype="multipart/form-data">{{token()}}
+<label>Checkout<select name="mode"><option value="standard" {% if h.page and h.page.startswith('api:') %}selected{% endif %}>Razorpay Standard Checkout</option><option value="hosted" {% if h.page and h.page.startswith('pl_') %}selected{% endif %}>Hosted Payment Page</option></select></label>
+<label>Page ID for hosted pages only<input name="page" value="{{h.page if h.page and h.page.startswith('pl_') else ''}}" placeholder="pl_..." pattern="pl_[A-Za-z0-9]+"></label>
+<label>Fixed price in INR<input name="price" required type="number" min="1" step="0.01" value="{{item.price/100}}"></label>
+{% if item.id!='GDG01' %}<label>Fulfilment<select name="kind"><option value="digital">Digital PDF</option><option value="physical" {% if h and not h.asset %}selected{% endif %}>Physical, shipping included</option></select></label>{% endif %}
+<label>Private PDF, maximum 4 MB. Leave blank to keep the current edition.<input type="file" name="file" accept=".pdf,application/pdf"></label>
+<label><input name="approved" type="checkbox" value="yes" required> I verified merchant approval, stock or digital delivery, price, shipping and return terms and the selected checkout configuration.</label>
+<button>Save approved checkout</button></form>
+{% if h.active %}<form method="post" action="/admin/hosted/{{item.id}}">{{token()}}<button class="plain" name="action" value="disable">Disable checkout</button></form>{% endif %}</details>{% endfor %}
+<small>Sample products cannot be linked to real payments. Add a new genuine product to configure its checkout here.</small></section>
