@@ -20,13 +20,13 @@
           }
           form.submit();
         },
-        modal: {ondismiss: () => warn('Checkout closed. Check My purchases before trying again.')},
+        modal: {ondismiss: () => warn('Checkout closed. Check your payment history before trying again.')},
         retry: {enabled:false}
       });
-      checkout.on('payment.failed', () => warn('Payment failed. If debited, check My purchases before retrying.'));
+      checkout.on('payment.failed', () => warn('Payment failed. If debited, check your payment history before retrying.'));
       checkout.open();
     } catch {
-      warn('Could not open Razorpay. Check your connection and resume from My purchases.');
+      warn('Could not open Razorpay. Check your connection and resume from your payment history.');
     }
   };
 })();

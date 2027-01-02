@@ -125,6 +125,14 @@ def refund_request(ref):
     require(rec and rec['uid']!=uid() and check_password_hash(g.user['password'],field('password',129)),'Check the order and owner password.')
     require(not one('SELECT ref FROM refund_requests WHERE ref=?',ref),'Refund already requested.')
     insert('refund_requests',ref=ref,actor=uid(),amount=rec['amount']-rec['refunded'],reason=field('reason',250),created=now())
+    if rec['method']=='Purchase credit':
+        from services.recharge import entry
+        one('SELECT id FROM users WHERE id=?'+lock(),rec['uid'])
+        entry(rec['uid'],'return-'+ref,rec['amount'],'Return')
+        run("UPDATE hosted_sales SET state='refunded',refunded=amount,updated=? WHERE ref=?",now(),ref)
+        audit('Purchase credit returned '+ref)
+        notify(rec['uid'],'Purchase credit returned for '+ref)
+        return go('/admin/live-sales','Purchase credit returned.')
     audit('Refund review '+ref)
     return go('/admin/live-sales','Request logged. Complete the refund in Razorpay. Only verified refunds change access and totals.')
 

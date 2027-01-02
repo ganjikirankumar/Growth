@@ -4,7 +4,7 @@ theme();
 $("[data-theme]").onclick=()=>{localStorage.theme=localStorage.theme==="dark"?"light":"dark";theme()};
 all("[data-toggle]").forEach(b=>b.onclick=()=>{let e=document.getElementById(b.dataset.toggle);if(e.id==="search"){e.hidden=!e.hidden;if(!e.hidden)e.querySelector("input").focus()}else e.classList.toggle("open")});
 all("[data-eye]").forEach(b=>b.onclick=()=>{let e=b.previousElementSibling;e.type=e.type==="password"?"text":"password"});
-all("[data-amount]").forEach(b=>b.onclick=()=>b.form.elements.amount.value=b.dataset.amount);
+all("button[data-amount]").forEach(b=>b.onclick=()=>b.form.elements.amount.value=b.dataset.amount);
 const statusFilter=$("[data-status]");
 if(statusFilter){
  const search=$("[data-filter]");

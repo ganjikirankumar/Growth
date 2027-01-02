@@ -158,6 +158,10 @@ def order(pid):
         row=dict(ref=ref,uid=who,product=pid,title=sale['title'],image=sale['image'],page=sale['page'],amount=sale['price'],asset=sale['asset'],address=address,state='pending',created=now(),updated=now())
         insert('hosted_sales',**row)
         audit('Created hosted order '+ref)
+        if request.form.get('use_credit')=='yes':
+            from services.recharge import spend
+            return spend(row)
+    if request.form.get('use_credit')=='yes':raise Problem('Resolve the existing unpaid order in My purchases first.')
     return checkout(row)
 
 @hosted.post('/admin/live-sales/guide-preview')
@@ -265,6 +269,9 @@ def process(event):
         run("UPDATE guide_events SET outcome='matched' WHERE event_id=?",eid)
         return '',204
     refunds=val("SELECT sum(amount) FROM guide_events WHERE payment=? AND kind='refund.processed'",payment)
+    from services.recharge import handle
+    result=handle(obj,status,payment,refunds)
+    if result is not None:return matched() if result else ('',204)
     if entity=='refund':
         row=one('SELECT * FROM hosted_sales WHERE payment=?'+lock(),payment)
         if not row or refunds>row['amount']:return '',204

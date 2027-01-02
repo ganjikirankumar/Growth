@@ -10,6 +10,6 @@
 {% else %}{% if r.last_failed_id %}<small>Failed attempt {{r.last_failed_id}} &middot; {{r.method}}</small>{% endif %}<a href="{{'/guide' if r.product=='GDG01' else '/products/'+r.product}}">Return to listing</a>{% endif %}
 {% if r.provider_order %}<small>Razorpay order {{r.provider_order}}</small>{% endif %}
 {% if r.stage %}<h3>{{r.stage}}</h3><p>{{r.courier or ''}} {{r.tracking or ''}}</p>{% for e in r.history %}<small>{{e.created[:16]}} &middot; {{e.stage}}</small>{% endfor %}{% elif not r.asset and r.state=='paid' %}Awaiting dispatch{% endif %}
-{% if can_check and r.state in ['pending','failed','paid'] %}{% include 'check_payment.html' %}{% endif %}
+{% if can_check and r.method!='Purchase credit' and r.state in ['pending','failed','paid'] %}{% include 'check_payment.html' %}{% endif %}
 </article>{% else %}<div class="panel"><p>No live orders yet.</p><a class="btn" href="/guide">Explore the gardening guide</a></div>{% endfor %}
 <p><a href="/support">Payment or download help</a> &middot; <a href="/orders">Other orders</a></p>{% endblock %}
